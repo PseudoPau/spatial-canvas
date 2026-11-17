@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { cleanupExtension, acceptsWorkspace } from '../.test-build/src/cleanupClient.js';
+import { mutateWorkspace } from '../.test-build/src/workspace.js';
+import { emptyWorkspace } from '../.test-build/src/types.js';
+
+const options = { scope: 'workspace', target: 'all', status: 'closed', preserveResearch: true, preserveStarred: false, closeTabs: false };
+const receipt = { revision: 8, pageIds: ['removed'], groupIds: [], sessionIds: [] };
+const result = { ok: true, removedCount: 1, removedGroupCount: 0, removedSessionCount: 0, cleanupReceipt: receipt };
+const ready = { ok: true, cleanupProtocol: 1 };
+
+test('old background success without cleanup support is rejected before mutation', async () => {
+  const calls = [];
+  const response = await cleanupExtension(options, async (request) => { calls.push(request.type); return { ok: true, workspace: emptyWorkspace() }; }, () => assert.fail('must not install'));
+  assert.equal(response.ok, false); assert.match(response.error, /版本不一致/);
+  assert.deepEqual(calls, ['workspace:get']);
+});
+test('missing acknowledgement does not report zero removals as success', async () => {
+  const responses = [ready, { ok: true }];
+  const response = await cleanupExtension(options, async () => responses.shift(), () => {});
+  assert.equal(response.ok, false); assert.match(response.error, /有效的清理结果/);
+});
+test('lost storage notification still updates canvas from committed readback', async () => {
+  const actual = { ...emptyWorkspace(), revision: 8 }; let installed;
+  const responses = [ready, result, { ok: true, workspace: actual }];
+  const response = await cleanupExtension(options, async () => responses.shift(), (w) => { installed = w; });
+  assert.equal(response.ok, true); assert.equal(installed, actual);
+});
+test('unchanged storage and stale revisions cannot pass cleanup verification', async () => {
+  for (const actual of [{ ...emptyWorkspace(), revision: 7 }, { ...emptyWorkspace(), revision: 9, pages: { removed: {} } }]) {
+    const responses = [ready, result, { ok: true, workspace: actual }]; let installed;
+    const response = await cleanupExtension(options, async () => responses.shift(), (w) => { installed = w; });
+    assert.equal(response.ok, false); assert.equal(installed, actual);
+  }
+});
+test('a zero-removal result remains in the dialog with an explanation', async () => {
+  const responses = [ready, { ...result, removedCount: 0, cleanupReceipt: { ...receipt, pageIds: [] } }, { ok: true, workspace: { ...emptyWorkspace(), revision: 8 } }];
+  const response = await cleanupExtension(options, async () => responses.shift(), () => {});
+  assert.equal(response.ok, false); assert.match(response.error, /没有移除任何内容/);
+});
+test('delayed storage events cannot restore the older canvas', () => {
+  const current = { ...emptyWorkspace(), revision: 8 };
+  assert.equal(acceptsWorkspace(current, { ...emptyWorkspace(), revision: 7 }), false);
+  assert.equal(acceptsWorkspace(current, { ...emptyWorkspace(), revision: 9 }), true);
+});
+test('unknown runtime requests explicitly fail', () => {
+  assert.equal(mutateWorkspace(emptyWorkspace(), { type: 'workspace:future-cleanup' }).ok, false);
+});

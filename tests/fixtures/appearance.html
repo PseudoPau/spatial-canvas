@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spatial Canvas — 外观设置预览</title></head>
+<body><div id="root"></div><script type="module">
+  import { previewWorkspace } from '/src/preview.ts';
+  localStorage.setItem('spatial-canvas-preview-v3', JSON.stringify(previewWorkspace()));
+  await import('/src/main.tsx');
+</script></body></html>

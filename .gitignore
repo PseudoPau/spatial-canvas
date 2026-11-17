@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.test-build/
+*.tsbuildinfo
+*.log
+artifacts/
+.tools/
+.env
+.env.*
+!.env.example

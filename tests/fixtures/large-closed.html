@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spatial Canvas — 大量历史节点回归测试</title></head>
+<body><div id="root"></div><script type="module">
+  import { largeClosedWorkspace } from './large-closed.ts';
+  localStorage.setItem('spatial-canvas-preview-v3', JSON.stringify(largeClosedWorkspace()));
+  await import('/src/main.tsx');
+</script></body></html>
