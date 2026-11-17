@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Edge Spatial Canvas",
   "description": "在空间画布上探索网页、整理线索、保存和恢复研究会话。",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "permissions": ["tabs", "storage", "webNavigation"],
   "background": {
     "service_worker": "background.js",

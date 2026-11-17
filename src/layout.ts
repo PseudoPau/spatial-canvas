@@ -6,13 +6,13 @@ export type CardSizes = Record<string, CardSize>;
 type Box = Point & CardSize & { id: string };
 export type LayoutLane = Box & { drillId: string; title: string; pageIds: string[] };
 export type LayoutRegion = Box & { key: string; title: string; topicSource: 'manual' | 'group' | 'tag' | 'question' | 'default'; pageIds: string[]; lanes: LayoutLane[] };
-export const CARD_WIDTH = 250;
-export const CARD_HEIGHT = 200; // Initial estimate; measured cards drive later expansion.
+export const CARD_WIDTH = 220;
+export const CARD_HEIGHT = 160; // Initial estimate; measured cards drive later expansion.
 const MARGIN = 32, CELL = 400;
 const coordinate = (value: number, fallback: number) => Number.isFinite(value) && Math.abs(value) <= 1e9 ? value : fallback;
 export function cardSize(id: string, sizes: CardSizes = {}): CardSize {
   const value = sizes[id];
-  return { width: Math.max(CARD_WIDTH, Math.min(2000, Number.isFinite(value?.width) ? value.width : CARD_WIDTH)), height: Math.max(130, Math.min(10000, Number.isFinite(value?.height) ? value.height : CARD_HEIGHT)) };
+  return { width: Math.max(CARD_WIDTH, Math.min(2000, Number.isFinite(value?.width) ? value.width : CARD_WIDTH)), height: Math.max(116, Math.min(10000, Number.isFinite(value?.height) ? value.height : CARD_HEIGHT)) };
 }
 export const overlaps = (a: Box, b: Box, margin = MARGIN) => a.x < b.x + b.width + margin && a.x + a.width + margin > b.x && a.y < b.y + b.height + margin && a.y + a.height + margin > b.y;
 

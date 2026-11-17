@@ -218,7 +218,7 @@ function CanvasApp() {
         id: page.id, type: 'page', position: displayPositions[page.id], measured: previousById.get(page.id)?.measured, hidden: !visibleIds.has(page.id), selected: selected.has(page.id) && visibleIds.has(page.id),
         data: { ...page, relationMode, relationSource: page.id === relationSourceId, onOpen: openPage, onDelete: deletePage,
           onClose: closePage, onSave: savePage, retained: !!retention.get(page.id)?.length, researched: researched.has(page.id), retentionLabel: explainRetention(retention.get(page.id) ?? []) },
-        style: { width: 250, zIndex: 2 },
+        style: { width: 220, zIndex: 2 },
       }));
       const frames: FlowNode[] = layoutRegions(workspace, displayPositions, cardSizes.current, visibleIds).map((region) => ({
         id: region.id, type: 'topic', position: { x: region.x, y: region.y },

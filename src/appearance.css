@@ -219,6 +219,20 @@
 :root .topic-lane { border-radius: 6px; background: color-mix(in srgb, var(--surface) 72%, transparent); }
 :root .research-app .page-card { border-radius: 7px; box-shadow: var(--shadow); }
 :root .preview-badge { border-radius: 4px; }
+:root .navigation { padding: 20px 12px 10px; }
+:root .nav-brand { margin-bottom: 20px; }
+:root .drill-navigation { margin-bottom: 16px; }
+:root .filter-list { margin: 6px 0 14px; gap: 2px; }
+:root :is(.filter-list button, .group-nav button) { min-height: 34px; padding: 5px 8px; border-radius: 5px; }
+:root .group-nav { margin-bottom: 14px; }
+:root .session-list { margin-bottom: 14px; }
+:root .nav-footer { padding-top: 14px; }
+:root .drill-list { gap: 1px; }
+:root .drill-list > button { padding: 6px 7px; border-radius: 5px; }
+:root .drill-list small { display: inline; margin: 0 0 0 6px; }
+:root .drill-list > button.parked { opacity: .72; }
+:root .drill-list > button.parked:hover, :root .drill-list > button.parked.active { opacity: 1; }
+:root .research-app .page-card { min-height: 122px; padding: 11px 12px 10px; }
 .research-panel { width: min(880px, calc(100vw - 32px)); }
 .research-pipeline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 20px 0; color: var(--secondary); font-size: calc(12px * var(--font-scale)); }
 .research-pipeline span { padding: 8px 10px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
