@@ -24,7 +24,7 @@ export function drillTitle(workspace: Workspace, drill: Drill): string {
   if (drill.question.trim()) return drill.question;
   const pages = Object.values(workspace.pages).filter((page) => page.drillId === drill.id);
   const root = pages.find((page) => !page.openerNodeId || workspace.pages[page.openerNodeId]?.drillId !== drill.id) ?? pages[0];
-  return root?.title ? `未命名 · ${root.title}` : '未命名探索';
+  return root?.title ? `待命名 · ${root.title}` : '待命名探索';
 }
 export function drillState(workspace: Workspace, id: string): 'active' | 'parked' | 'archived' {
   if (workspace.drills[id]?.archived) return 'archived';

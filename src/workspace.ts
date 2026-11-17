@@ -160,6 +160,7 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
       delete workspace.relations[request.id]; break;
     }
     case 'workspace:organize': {
+      delete workspace.topicUndo;
       workspace.layoutUndo = Object.fromEntries(Object.values(workspace.pages).map((page) => [page.id, { position: { ...page.position }, manuallyPositioned: page.manuallyPositioned }]));
       const positions = topicLayout(workspace, request.sizes, request.includeManual);
       workspace.layoutVersion = 2;
@@ -167,6 +168,7 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
       fitGroupsToMembers(workspace); break;
     }
     case 'workspace:resolve-layout': {
+      delete workspace.topicUndo;
       if (workspace.layoutVersion !== 2 && Object.keys(workspace.pages).length) workspace.layoutUndo = Object.fromEntries(Object.values(workspace.pages).map((page) => [page.id, { position: { ...page.position }, manuallyPositioned: page.manuallyPositioned }]));
       const positions = workspace.layoutVersion === 2 ? resolveHierarchy(workspace, request.sizes) : topicLayout(workspace, request.sizes, true);
       workspace.layoutVersion = 2;
@@ -174,12 +176,17 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
       fitGroupsToMembers(workspace); break;
     }
     case 'workspace:undo-layout': {
-      if (!workspace.layoutUndo) return { ok: false, error: '没有可以撤销的主题整理。' };
-      for (const [id, previous] of Object.entries(workspace.layoutUndo)) if (workspace.pages[id]) Object.assign(workspace.pages[id], structuredClone(previous));
-      delete workspace.layoutUndo; fitGroupsToMembers(workspace); break;
+      if (!workspace.layoutUndo && !workspace.topicUndo) return { ok: false, error: '没有可以撤销的整理或主题编辑。' };
+      for (const [id, previous] of Object.entries(workspace.layoutUndo ?? {})) if (workspace.pages[id]) Object.assign(workspace.pages[id], structuredClone(previous));
+      for (const [id, topic] of Object.entries(workspace.topicUndo ?? {})) if (workspace.drills[id]) {
+        if (topic === null) delete workspace.drills[id].topic;
+        else workspace.drills[id].topic = topic;
+      }
+      delete workspace.layoutUndo; delete workspace.topicUndo; fitGroupsToMembers(workspace); break;
     }
     case 'topic:move':
     case 'topic:organize': {
+      delete workspace.topicUndo;
       if (request.type === 'topic:move' && (!Number.isFinite(request.delta.x) || !Number.isFinite(request.delta.y) || Math.abs(request.delta.x) > 1e7 || Math.abs(request.delta.y) > 1e7)) return { ok: false, error: '移动距离无效。' };
       const before = Object.fromEntries(Object.values(workspace.pages).map((page) => [page.id, page.position]));
       const region = layoutRegions(workspace, before, request.sizes).find((item) => item.key === request.key);
@@ -204,6 +211,8 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
       if (!title) return { ok: false, error: '请填写主题名称。' };
       const ids = request.type === 'drill:topic' ? [request.id] : researchTracks(workspace).filter((track) => track.topicKey === request.key).map((track) => track.id);
       if (!ids.length || ids.some((id) => !workspace.drills[id])) return { ok: false, error: '找不到要编辑的探索。' };
+      workspace.layoutUndo = Object.fromEntries(Object.values(workspace.pages).map((page) => [page.id, { position: { ...page.position }, manuallyPositioned: page.manuallyPositioned }]));
+      workspace.topicUndo = Object.fromEntries(ids.map((id) => [id, workspace.drills[id].topic ?? null]));
       for (const id of ids) { workspace.drills[id].topic = title; workspace.drills[id].updatedAt = now; }
       const positions = resolveHierarchy(workspace, request.sizes);
       for (const page of Object.values(workspace.pages)) page.position = positions[page.id];

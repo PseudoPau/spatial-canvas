@@ -56,6 +56,10 @@ export function planCleanup(workspace: Workspace, options: CleanupOptions, now =
     groupCount: Object.values(workspace.groups).filter((group) => clearAllGroups || (group.memberIds.length > 0 && group.memberIds.every((id) => removedIds.has(id)))).length,
     sessionCount: fullScope && options.clearSessions ? Object.keys(workspace.sessions).length : 0,
     clearAllGroups,
+    protectedItems: [...protectedResearch, ...protectedStarred].map((page) => ({ id: page.id, reasons: [
+      ...(options.preserveResearch ? researchReasons(workspace, page) : []),
+      ...(options.preserveStarred && isStarred(page) && !research.has(page.id) ? ['Saved by you'] : []),
+    ] })),
   };
 }
 

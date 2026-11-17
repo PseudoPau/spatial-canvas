@@ -5,7 +5,7 @@ export type CardSize = { width: number; height: number };
 export type CardSizes = Record<string, CardSize>;
 type Box = Point & CardSize & { id: string };
 export type LayoutLane = Box & { drillId: string; title: string; pageIds: string[] };
-export type LayoutRegion = Box & { key: string; title: string; pageIds: string[]; lanes: LayoutLane[] };
+export type LayoutRegion = Box & { key: string; title: string; topicSource: 'manual' | 'group' | 'tag' | 'question' | 'default'; pageIds: string[]; lanes: LayoutLane[] };
 export const CARD_WIDTH = 250;
 export const CARD_HEIGHT = 200; // Initial estimate; measured cards drive later expansion.
 const MARGIN = 32, CELL = 400;
@@ -63,7 +63,7 @@ export function layoutRegions(workspace: Workspace, positions: Record<string, Po
     const ids = track.pages.filter((page) => positions[page.id] && (!visible || visible.has(page.id))).map((page) => page.id);
     if (!ids.length) continue;
     const lane = { id: track.id, drillId: track.id, title: track.title, pageIds: ids, ...bounds(ids, positions, sizes, { left: 24, top: 64, right: 24, bottom: 24 }) };
-    const topic = topics.get(track.topicKey) ?? { id: `topic-frame:${track.topicKey}`, key: track.topicKey, title: track.topic, pageIds: [], lanes: [], x: 0, y: 0, width: 0, height: 0 };
+    const topic = topics.get(track.topicKey) ?? { id: `topic-frame:${track.topicKey}`, key: track.topicKey, title: track.topic, topicSource: track.topicSource, pageIds: [], lanes: [], x: 0, y: 0, width: 0, height: 0 };
     topic.pageIds.push(...ids); topic.lanes.push(lane); topics.set(track.topicKey, topic);
   }
   for (const region of topics.values()) {

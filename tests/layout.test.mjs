@@ -119,3 +119,14 @@ test('organizing one topic preserves other non-colliding topics and leaves clear
   assert.deepEqual(w.pages.c.position,other);
   assertRegionsClear(w,Object.fromEntries(Object.values(w.pages).map(p=>[p.id,p.position])));
 });
+test('topic edits are explicit, visible, and reversible with layout undo', () => {
+  const w = space(page('a', { tags: ['城市'] }), page('b'));
+  const track = researchTracks(w).find((item) => item.pages.some((p) => p.id === 'a'));
+  assert.equal(track.topicSource, 'tag');
+  mutateWorkspace(w, { type: 'topic:rename', key: track.topicKey, title: '城市热环境' });
+  assert.equal(researchTracks(w).find((item) => item.pages.some((p) => p.id === 'a')).topicSource, 'manual');
+  assert.equal(w.topicUndo[track.id], null);
+  const persisted = JSON.parse(JSON.stringify(w));
+  mutateWorkspace(persisted, { type: 'workspace:undo-layout' });
+  assert.equal(researchTracks(persisted).find((item) => item.pages.some((p) => p.id === 'a')).topicSource, 'tag');
+});

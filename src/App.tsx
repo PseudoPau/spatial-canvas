@@ -260,7 +260,7 @@ function CanvasApp() {
     const latest = await send({ type: 'workspace:get' });
     if (latest.ok && latest.workspace) installWorkspace(migrateWorkspace(latest.workspace));
     setLayoutEpoch((value) => value + 1);
-    flash(undoLayout ? '已恢复整理前的位置，重叠卡片仍会自动避让。' : '已按主题和浏览分支整理，可撤销此次整理。');
+    flash(undoLayout ? '已恢复上次整理或主题编辑，重叠卡片仍会自动避让。' : '已按主题和浏览分支整理，可撤销此次整理。');
   };
   useEffect(() => {
     if (fittedView.current === viewKey || !visibleIds.size) return;
@@ -353,7 +353,7 @@ function CanvasApp() {
   const counts = { all: scopePages.length, open: scopePages.filter((page) => page.status === 'open').length, saved: scopePages.filter((page) => researched.has(page.id)).length, starred: scopePages.filter(isStarred).length, closed: scopePages.filter((page) => page.status === 'closed').length };
   const lastSelected = selection[selection.length - 1];
   const selectedEntity = workspace.pages[lastSelected] ? { kind: 'page' as const, value: workspace.pages[lastSelected] } : workspace.groups[lastSelected] ? { kind: 'group' as const, value: workspace.groups[lastSelected] } : undefined;
-  const activeTitle = filter.startsWith('group:') ? workspace.groups[filter.slice(6)]?.title : ({ all: '探索画布', open: '正在浏览', saved: '研究资料', starred: '主动星标', closed: '已收起的网页' } as Record<string, string>)[filter];
+  const activeTitle = filter.startsWith('group:') ? workspace.groups[filter.slice(6)]?.title : ({ all: '探索画布', open: '正在浏览', saved: '已整理', starred: '主动保留', closed: '已收起' } as Record<string, string>)[filter];
   const menuPage = menu && workspace.pages[menu.id];
   const selectedDrill = selectedDrillId ? workspace.drills[selectedDrillId] : undefined;
 
@@ -363,9 +363,9 @@ function CanvasApp() {
       {!isExtension && <div className="preview-badge">交互预览 <span>本地自动保存</span></div>}
       <DrillNavigation workspace={workspace} selected={selectedDrillId} onSelect={selectDrill} onCreate={() => setDrillEditor('new')} />
       <span className="nav-section-title">网页筛选</span>
-      <nav className="filter-list">{([['all', '◈', '探索画布'], ['open', '◉', '正在浏览'], ['saved', '◆', '研究资料'], ['starred', '☆', '主动星标'], ['closed', '◷', '已收起']] as const).map(([key, icon, label]) =>
+      <nav className="filter-list">{([['all', '◈', '探索画布'], ['open', '◉', '正在浏览'], ['saved', '◆', '已整理'], ['starred', '☆', '主动保留'], ['closed', '◷', '已收起']] as const).map(([key, icon, label]) =>
         <button key={key} className={filter === key ? 'active' : ''} onClick={() => { setFilter(key); setInspectorDismissed(true); }}><span>{icon}</span>{label}<small>{counts[key]}</small></button>)}</nav>
-      <div className="nav-section-heading"><span className="nav-section-title">主题分组</span><button title="将选中网页组成一组" aria-label="创建分组" disabled={!selectedPageIds.length} onClick={createGroup}>+</button></div>
+      <div className="nav-section-heading"><span className="nav-section-title">手动分组</span><button title="将选中网页组成一组" aria-label="创建分组" disabled={!selectedPageIds.length} onClick={createGroup}>+</button></div>
       <div className="group-nav">{Object.values(workspace.groups).map((group) => <button key={group.id} className={filter === `group:${group.id}` ? 'active' : ''} onClick={() => { setFilter(`group:${group.id}`); setQuery(''); setInspectorDismissed(true); }}><span>▧</span><span>{group.title}</span><small>{group.memberIds.length}</small></button>)}
         {!Object.keys(workspace.groups).length && <p className="nav-empty">选中相关网页，按 G 创建分组。</p>}</div>
       <div className="nav-section-heading"><span className="nav-section-title">研究会话</span><button title="保存当前研究会话" aria-label="保存研究会话" onClick={() => setSessionFormOpen(true)} disabled={!pages.length}>+</button></div>
@@ -388,7 +388,7 @@ function CanvasApp() {
         <button className={relationMode ? 'active' : ''} onClick={() => { setRelationMode((value) => !value); setRelationSourceId(undefined); }}>{relationMode ? '取消关联' : '↗ 关联网页'}</button>
         <button onClick={() => setResearchOpen(true)}>研究脉络与建议</button>
         <button onClick={() => void organize()} disabled={!pages.length}>⌁ 按主题整理</button>
-        {workspace.layoutUndo && <button onClick={() => void organize(false, true)}>撤销整理</button>}
+        {(workspace.layoutUndo || workspace.topicUndo) && <button onClick={() => void organize(false, true)}>撤销上次整理</button>}
         <button onClick={() => fit()} disabled={!visiblePages.length}>⛶ 适应视图</button>
       </div></div>
       {selectedDrill && <section className="drill-focus" aria-label="当前探索问题">

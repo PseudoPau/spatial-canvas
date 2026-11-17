@@ -6,7 +6,7 @@ import { getPageHost } from './pageDisplay';
 export type CleanupPreset = 'safe' | 'closed' | 'selection' | 'view' | 'duplicates' | 'invalid' | 'all';
 const presets: { id: CleanupPreset; title: string; detail: string }[] = [
   { id: 'safe', title: '清理闲置记录', detail: '已关闭且没有研究内容' },
-  { id: 'closed', title: '清理全部已关闭', detail: '包含星标和研究资料' },
+  { id: 'closed', title: '清理全部已关闭', detail: '包含主动保留和已整理内容' },
   { id: 'selection', title: '清理选中项', detail: '使用列表勾选或画布框选' },
   { id: 'view', title: '清理当前视图', detail: '沿用当前搜索与分组范围' },
   { id: 'duplicates', title: '清理重复网址', detail: '同一探索内的孤立重复记录' },
@@ -89,7 +89,7 @@ export default function CleanupDialog({ workspace, viewIds, selectionIds, initia
         {preset === 'all' && <label className="cleanup-check"><input type="checkbox" checked={!!settings.clearSessions} onChange={(event) => setSettings({ ...settings, clearSessions: event.target.checked })} />同时移除研究会话<span>仅在不限状态、网站和时间时生效</span></label>}
       </fieldset>
       {preset === 'duplicates' && <p className="cleanup-explanation">只比较同一探索内没有来源和后续路径的孤立节点，按完整网址保留一份；路径中的重复访问和不同探索中的同一网址不会被合并。</p>}
-      <div className="cleanup-summary" aria-live="polite"><strong>将移除 {plan.ids.length} 个网页</strong><span>保护 {plan.protectedResearchCount} 个研究节点 · {plan.protectedStarredCount} 个星标节点</span>
+      <div className="cleanup-summary" aria-live="polite"><strong>将移除 {plan.ids.length} 个网页</strong><span>保护 {plan.protectedResearchCount} 个已整理节点 · {plan.protectedStarredCount} 个主动保留节点</span>
         <span>{plan.openCount ? settings.closeTabs ? `同时关闭 ${plan.openCount} 个标签页` : `${plan.openCount} 个标签页继续打开；跳转网址或重启浏览器后会重新捕获` : '不影响打开中的标签页'}</span>
         <span>移除 {plan.groupCount} 个分组 · {plan.sessionCount} 个研究会话 · 整批可撤销</span></div>
       <div className="cleanup-preview" aria-label="待清理网页">
@@ -98,6 +98,7 @@ export default function CleanupDialog({ workspace, viewIds, selectionIds, initia
           onChange={(event) => setExcluded((current) => event.target.checked ? current.filter((value) => value !== id) : [...current, id])} /><span>{item.title || '未命名网页'}<small>{getPageHost(item.url)} · {item.status === 'open' ? '打开中' : '已关闭'}</small></span></label>; })}
         {pageCount > 1 && <div className="cleanup-pager"><button disabled={working || page === 0} onClick={() => setPreviewPage(page - 1)}>上一页</button><button disabled={working || page === pageCount - 1} onClick={() => setPreviewPage(page + 1)}>下一页</button></div>}
       </div>
+      {!!plan.protectedItems.length && <details className="cleanup-protected"><summary>查看 {plan.protectedItems.length} 个受保护网页及原因</summary><div>{plan.protectedItems.slice(0, 30).map(({ id, reasons }) => { const item = workspace.pages[id]; return item ? <p key={id}><strong>{item.title || '未命名网页'}</strong><small>{reasons.map((reason) => ({ 'Has a note': '有笔记', 'Has tags': '有标签', 'In a group': '已分组', 'Has a manual relationship': '有手动关联', 'Saved by you': '主动保留' } as Record<string, string>)[reason] ?? reason).join(' · ')}</small></p> : null; })}</div></details>}
       {error && <p role="alert">{error}</p>}
       <div className="cleanup-footer"><button className="secondary" onClick={onExport} disabled={working}>导出备份</button><button className="secondary" onClick={onClose} disabled={working}>取消</button>
         <button className={`primary ${!settings.preserveResearch ? 'cleanup-destructive' : ''}`} disabled={working || !canRun} onClick={() => void run()}>{working ? '正在清理…' : `执行清理（${plan.ids.length} 个网页）`}</button></div>

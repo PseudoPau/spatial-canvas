@@ -1,6 +1,6 @@
 import type { PageNode, Workspace } from './types';
 
-export type ResearchTrack = { id: string; title: string; topic: string; topicKey: string; pages: PageNode[]; roots: number; branches: number; sources: number; evidence: number; open: number; suggestions: string[]; canArchive: boolean };
+export type ResearchTrack = { id: string; title: string; topic: string; topicKey: string; topicSource: 'manual' | 'group' | 'tag' | 'question' | 'default'; pages: PageNode[]; roots: number; branches: number; sources: number; evidence: number; open: number; suggestions: string[]; canArchive: boolean };
 export function researchTracks(workspace: Workspace): ResearchTrack[] {
   const pagesByDrill = new Map<string, PageNode[]>();
   const groupByPage = new Map<string, string>();
@@ -22,9 +22,10 @@ export function researchTracks(workspace: Workspace): ResearchTrack[] {
       if (page.status === 'open') open++;
     }
     const root = pages.find((page) => !page.openerNodeId || workspace.pages[page.openerNodeId]?.drillId !== drill.id) ?? pages[0];
-    const title = drill.question.trim() || (root?.title ? `未命名 · ${root.title}` : '未命名探索');
+    const title = drill.question.trim() || (root?.title ? `待命名 · ${root.title}` : '待命名探索');
     const label = [...labels].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
-    const topic = drill.topic?.trim() || label || drill.question.trim() || '待命名探索';
+    const topicSource = drill.topic?.trim() ? 'manual' : label ? (pages.some((page) => groupByPage.get(page.id) === label) ? 'group' : 'tag') : drill.question.trim() ? 'question' : 'default';
+    const topic = drill.topic?.trim() || label || drill.question.trim() || '待整理主题';
     // Shared explicit labels can cluster separate questions without merging their histories.
     const explicit = drill.topic?.trim() || label;
     const topicKey = explicit ? `label:${explicit.toLocaleLowerCase()}` : `question:${drill.id}`;
@@ -37,6 +38,6 @@ export function researchTracks(workspace: Workspace): ResearchTrack[] {
     if (evidence && !drill.summary.trim()) suggestions.push('已有笔记，可以整理阶段结论，并标出仍缺的证据。');
     const canArchive = !!pages.length && !open && !!drill.summary.trim() && !drill.archived;
     if (canArchive) suggestions.push('标签页已关闭且有阶段结论，可以考虑归档；关闭不代表研究已完成。');
-    return { id: drill.id, title, topic, topicKey, pages, roots, branches, sources: hosts.size, evidence, open, suggestions, canArchive };
+    return { id: drill.id, title, topic, topicKey, topicSource, pages, roots, branches, sources: hosts.size, evidence, open, suggestions, canArchive };
   });
 }

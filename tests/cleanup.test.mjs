@@ -28,6 +28,13 @@ test('v3 automatic save flags become legacy retention, not manual stars or resea
   assert.equal(isStarred(migrated.pages.legacy), true);
   assert.deepEqual(planCleanup(migrated, { ...safe, preserveStarred: true }).ids, []);
 });
+test('cleanup preview explains every protection reason', () => {
+  const w = space(page('note', { note: 'evidence' }), page('tag', { tags: ['method'] }), page('plain'));
+  mutateWorkspace(w, { type: 'group:create', memberIds: ['tag'] });
+  const plan = planCleanup(w, safe);
+  assert.deepEqual(plan.ids, ['plain']);
+  assert.deepEqual(Object.fromEntries(plan.protectedItems.map((item) => [item.id, item.reasons])), { note: ['Has a note'], tag: ['Has tags', 'In a group'] });
+});
 test('migration is idempotent and v4 explicit stars keep their provenance', () => {
   const w = space(page('a', { saved: true, saveSource: 'manual' }));
   const once = migrateWorkspace(w), twice = migrateWorkspace(structuredClone(once));

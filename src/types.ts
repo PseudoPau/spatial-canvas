@@ -62,6 +62,7 @@ export type Workspace = {
   tabTrails: Record<string, TabTrail>;
   pendingDrillId?: string;
   layoutUndo?: Record<string, { position: Point; manuallyPositioned: boolean }>;
+  topicUndo?: Record<string, string | null>;
   layoutVersion?: 1 | 2;
   revision?: number;
   pages: Record<string, PageNode>;
@@ -95,6 +96,7 @@ export type CleanupPlan = {
   groupCount: number;
   sessionCount: number;
   clearAllGroups: boolean;
+  protectedItems: { id: string; reasons: string[] }[];
 };
 
 export type ResearchSession = {

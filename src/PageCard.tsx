@@ -67,7 +67,7 @@ export default function PageCard({ data, selected }: NodeProps) {
       <h3 title={page.title}>{page.title || 'Untitled page'}</h3>
       <p className="page-host" title={page.url}>{getPageHost(page.url)}</p>
       <div className={`retention-label ${page.retained ? 'retained' : ''}`} title={page.retentionLabel}>
-        {page.researched ? '◆ 研究资料 · 默认清理保护' : starred ? '★ 主动星标' : page.saveSource === 'legacy' && page.saved ? '○ 旧版留存 · 可清理' : page.status === 'closed' ? '○ 已收起 · 可清理' : '○ 浏览步骤 · 关闭后暂存'}
+        {page.researched ? '◆ 已整理 · 默认清理保护' : starred ? '★ 主动保留' : page.saveSource === 'legacy' && page.saved ? '○ 旧版留存 · 可清理' : page.status === 'closed' ? '○ 已收起 · 可清理' : '○ 浏览步骤 · 关闭后暂存'}
       </div>
       {(page.tags.length > 0 || page.note) && (
         <div className="page-card__meta">

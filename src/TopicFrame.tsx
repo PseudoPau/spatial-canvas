@@ -16,7 +16,7 @@ export default function TopicFrame({ data }: NodeProps) {
       const delta = { ArrowLeft: { x: -40, y: 0 }, ArrowRight: { x: 40, y: 0 }, ArrowUp: { x: 0, y: -40 }, ArrowDown: { x: 0, y: 40 } }[event.key];
       if (delta) { event.preventDefault(); event.stopPropagation(); topic.onNudge(topic.key, delta); }
     }}>
-      <div className="topic-heading"><strong><span aria-hidden="true">⠿</span> {topic.title}</strong><small>{topic.lanes.length} 个问题 · {topic.pageIds.length} 个步骤 · 拖动标题整体移动</small></div>
+      <div className="topic-heading"><strong><span aria-hidden="true">⠿</span> {topic.title}</strong><small>{topic.topicSource === 'manual' ? '手动主题' : '自动主题'} · {topic.lanes.length} 个问题 · {topic.pageIds.length} 个步骤 · 拖动标题整体移动</small></div>
       <div className="topic-actions nodrag"><button onClick={() => topic.onRename(topic.key, topic.title)}>编辑主题</button><button onClick={() => topic.onArrange(topic.key)}>整理此主题</button></div>
     </header>
     {topic.lanes.map((lane, index) => <div className="topic-lane" key={lane.id} style={{ left: lane.x - topic.x, top: lane.y - topic.y, width: lane.width, height: lane.height }}>
