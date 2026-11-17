@@ -1,9 +1,10 @@
 import { emptyWorkspace, type PageNode, type RemovalBatch, type Workspace } from './types';
+import { ensureDrills } from './drills';
 
 export function migrateWorkspace(raw?: Partial<Workspace>): Workspace {
-  const workspace = { ...emptyWorkspace(), ...raw, version: 4 as const, undo: raw?.undo ?? [], excludedTabs: raw?.excludedTabs ?? {} };
+  const workspace = { ...emptyWorkspace(), ...raw, version: 5 as const, undo: raw?.undo ?? [], excludedTabs: raw?.excludedTabs ?? {} };
   const migratePage = (page: PageNode) => {
-    if (raw?.version !== 4) {
+    if (!raw?.version || raw.version < 4) {
       page.saved ??= page.status === 'closed';
       // v2/v3 mixed migration, restore, import and manual save into one flag.
       // Keep the old flag for ordinary closure, but never claim it was a manual star.
@@ -16,6 +17,7 @@ export function migrateWorkspace(raw?: Partial<Workspace>): Workspace {
     Object.values(batch.pages).forEach(migratePage);
     Object.values(batch.sessions ?? {}).forEach((session) => Object.values(session.pages).forEach(migratePage));
   });
+  ensureDrills(workspace);
   return workspace;
 }
 
@@ -55,6 +57,8 @@ export function removePages(workspace: Workspace, ids: string[]): void {
   const removed = new Set(ids.filter((id) => workspace.pages[id]));
   if (!removed.size) return;
   const batch: RemovalBatch = { pages: {}, groups: {}, relations: {}, children: {} };
+  batch.drills = Object.fromEntries([...new Set([...removed].map((id) => workspace.pages[id].drillId))]
+    .filter((id): id is string => !!id && !!workspace.drills[id]).map((id) => [id, structuredClone(workspace.drills[id])]));
   for (const id of removed) {
     batch.pages[id] = structuredClone(workspace.pages[id]);
     delete workspace.pages[id];
@@ -76,11 +80,14 @@ export function removePages(workspace: Workspace, ids: string[]): void {
     batch.relations[relation.id] = structuredClone(relation);
     delete workspace.relations[relation.id];
   }
+  const populatedDrills = new Set(Object.values(workspace.pages).map((page) => page.drillId));
+  for (const drill of Object.values(workspace.drills)) {
+    if (!drill.question.trim() && !drill.summary.trim() && !drill.archived && !populatedDrills.has(drill.id)) delete workspace.drills[drill.id];
+  }
   workspace.undo = [...workspace.undo, batch].slice(-20);
 }
 
 export function closePages(workspace: Workspace, ids: string[]): void {
-  const temporary: string[] = [];
   for (const id of ids) {
     const page = workspace.pages[id];
     if (!page) continue;
@@ -88,20 +95,13 @@ export function closePages(workspace: Workspace, ids: string[]): void {
     delete page.tabId;
     delete page.windowId;
     page.updatedAt = Date.now();
-    if (!retentionReasons(workspace, page).length) temporary.push(id);
   }
-  removePages(workspace, temporary);
-}
-
-export function cleanupClosedPages(workspace: Workspace, ids: string[]): void {
-  removePages(workspace, ids.map((id) => workspace.pages[id]).filter(Boolean)
-    .filter((page) => page.status === 'closed' && !retentionReasons(workspace, page).length)
-    .map((page) => page.id));
 }
 
 export function undoRemoval(workspace: Workspace): boolean {
   const batch = workspace.undo.pop();
   if (!batch) return false;
+  for (const drill of Object.values(batch.drills ?? {})) workspace.drills[drill.id] ??= drill;
   for (const session of Object.values(batch.sessions ?? {})) workspace.sessions[session.id] ??= session;
   for (const page of Object.values(batch.pages)) {
     if (workspace.pages[page.id]) continue;

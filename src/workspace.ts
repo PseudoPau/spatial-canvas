@@ -1,17 +1,25 @@
 import { type AlignMode, type PageNode, type ResearchSession, type RuntimeRequest, type RuntimeResponse, type Workspace } from './types';
-import { cleanupClosedPages, cleanClosedPages, closePages, isStarred, removePages, undoRemoval } from './lifecycle';
+import { cleanClosedPages, closePages, isStarred, removePages, undoRemoval } from './lifecycle';
 import { parseBackup } from './backup';
 import { applyCleanup } from './cleanup';
+import { ensureDrills, mergeDrills, newDrill, splitDrill } from './drills';
 const CARD_X_GAP = 310;
 const CARD_Y_GAP = 170;
 
 function restoreSession(workspace: Workspace, session: ResearchSession): void {
+  const drillIds = new Map<string, string>();
+  for (const drill of Object.values(session.drills ?? {})) {
+    const existing = workspace.drills[drill.id];
+    const id = !existing || existing.question === drill.question ? drill.id : `drill_${crypto.randomUUID()}`;
+    workspace.drills[id] ??= structuredClone({ ...drill, id }); drillIds.set(drill.id, id);
+  }
   const ids = new Map<string, string>();
   const offset = Object.keys(workspace.pages).length ? Math.max(...Object.values(workspace.pages).map((page) => page.position.x)) + CARD_X_GAP : 0;
   const minX = Math.min(0, ...Object.values(session.pages).map((page) => page.position.x));
   for (const page of Object.values(session.pages)) {
-    const existing = workspace.pages[page.id] ?? Object.values(workspace.pages).find((item) => item.url === page.url);
-    const id = existing?.id ?? `page_${crypto.randomUUID()}`;
+    const drillId = page.drillId && drillIds.get(page.drillId);
+    const existing = workspace.pages[page.id]?.url === page.url ? workspace.pages[page.id] : !session.drills ? Object.values(workspace.pages).find((item) => item.url === page.url) : undefined;
+    const id = existing?.id ?? (workspace.pages[page.id] ? `page_${crypto.randomUUID()}` : page.id);
     ids.set(page.id, id);
     if (existing) {
       if (isStarred(page)) { existing.saved = true; existing.saveSource = 'manual'; }
@@ -20,7 +28,7 @@ function restoreSession(workspace: Workspace, session: ResearchSession): void {
       existing.updatedAt = Date.now();
       continue;
     }
-    workspace.pages[id] = { ...structuredClone(page), id, status: 'closed', tabId: undefined, windowId: undefined,
+    workspace.pages[id] = { ...structuredClone(page), id, drillId, status: 'closed', tabId: undefined, windowId: undefined,
       openerNodeId: undefined, position: { x: page.position.x - minX + offset, y: page.position.y }, updatedAt: Date.now() };
   }
   for (const page of Object.values(session.pages)) {
@@ -42,13 +50,45 @@ function restoreSession(workspace: Workspace, session: ResearchSession): void {
     workspace.relations[id] = { ...relation, id, sourceId, targetId };
   }
   fitGroupsToMembers(workspace);
+  ensureDrills(workspace);
 }
 
 // The extension and the interactive preview use the same workspace operations.
 export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): RuntimeResponse {
+  ensureDrills(workspace);
   const now = Date.now();
-  let retentionChanged: string[] = [];
   switch (request.type) {
+    case 'drill:create': {
+      const drill = newDrill(workspace, request.question); workspace.pendingDrillId = drill.id;
+      drill.summary = request.summary?.trim().slice(0, 20000) ?? '';
+      return { ok: true, drillId: drill.id };
+    }
+    case 'drill:activate': {
+      const drill = workspace.drills[request.id];
+      if (!drill) return { ok: false, error: '这条探索已不存在。' };
+      drill.archived = false; workspace.pendingDrillId = drill.id; break;
+    }
+    case 'drill:delete': {
+      const drill = workspace.drills[request.id];
+      if (!drill) return { ok: false, error: '这条探索已不存在。' };
+      const ids = Object.values(workspace.pages).filter((page) => page.drillId === drill.id).map((page) => page.id);
+      removePages(workspace, ids);
+      if (ids.length) workspace.undo.at(-1)!.drills = { ...workspace.undo.at(-1)!.drills, [drill.id]: structuredClone(drill) };
+      else workspace.undo = [...workspace.undo, { pages: {}, groups: {}, relations: {}, children: {}, drills: { [drill.id]: structuredClone(drill) } }].slice(-20);
+      delete workspace.drills[drill.id];
+      if (workspace.pendingDrillId === drill.id) delete workspace.pendingDrillId;
+      return { ok: true, removedCount: ids.length };
+    }
+    case 'drill:update': {
+      const drill = workspace.drills[request.id];
+      if (!drill) return { ok: false, error: '这条探索已不存在。' };
+      if (request.question !== undefined) drill.question = request.question.trim().slice(0, 300);
+      if (request.summary !== undefined) drill.summary = request.summary.slice(0, 20000);
+      if (request.archived !== undefined) drill.archived = request.archived;
+      drill.updatedAt = now; break;
+    }
+    case 'drill:split': return splitDrill(workspace, request.pageId, request.question) ? { ok: true } : { ok: false, error: '请选择一个仍存在的网页节点。' };
+    case 'drill:merge': return mergeDrills(workspace, request.sourceId, request.targetId) ? { ok: true } : { ok: false, error: '请选择另一条仍存在的探索。' };
     case 'workspace:get': return { ok: true, workspace };
     case 'workspace:cleanup-closed':
       return { ok: true, removedCount: cleanClosedPages(workspace, request.ids) };
@@ -89,11 +129,9 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
       const entity = request.kind === 'page' ? workspace.pages[request.id] : workspace.groups[request.id];
       if (!entity) return { ok: false, error: 'Item no longer exists.' };
       Object.assign(entity, request.patch, { updatedAt: now });
-      if (request.kind === 'page') retentionChanged = [request.id];
       break;
     }
     case 'group:delete':
-      retentionChanged = workspace.groups[request.id]?.memberIds ?? [];
       delete workspace.groups[request.id]; break;
     case 'page:delete': removePages(workspace, [request.id]); break;
     case 'pages:delete': removePages(workspace, request.ids); break;
@@ -103,7 +141,6 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
         const page = workspace.pages[id];
         if (page) { page.saved = request.saved; page.saveSource = request.saved ? 'manual' : undefined; page.updatedAt = now; }
       }
-      retentionChanged = request.ids;
       break;
     case 'workspace:undo':
       if (!undoRemoval(workspace)) return { ok: false, error: 'No removed cards to restore.' };
@@ -118,8 +155,6 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
       break;
     }
     case 'relation:delete': {
-      const relation = workspace.relations[request.id];
-      if (relation) retentionChanged = [relation.sourceId, relation.targetId];
       delete workspace.relations[request.id]; break;
     }
     case 'workspace:organize': organizeWorkspace(workspace); break;
@@ -132,7 +167,9 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
         .map(([key, group]) => [key, { ...group, memberIds: group.memberIds.filter((member) => ids.has(member)) }] as const)
         .filter(([, group]) => group.memberIds.length));
       const relations = Object.fromEntries(Object.entries(workspace.relations).filter(([, relation]) => ids.has(relation.sourceId) && ids.has(relation.targetId)));
-      workspace.sessions[id] = structuredClone({ id, title: request.title.trim() || 'Research session', createdAt: now, pages, groups, relations });
+      const drillIds = new Set(Object.values(pages).map((page) => page.drillId));
+      const drills = Object.fromEntries(Object.entries(workspace.drills).filter(([key]) => drillIds.has(key)));
+      workspace.sessions[id] = structuredClone({ id, title: request.title.trim() || 'Research session', createdAt: now, pages, groups, relations, drills });
       break;
     }
     case 'session:restore': {
@@ -163,13 +200,12 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
       const page = workspace.pages[request.id];
       if (!page) return { ok: false, error: 'Page no longer exists.' };
       page.status = 'open';
+      if (page.drillId && workspace.drills[page.drillId]) workspace.drills[page.drillId].archived = false;
       page.lastActiveAt = now;
       break;
     }
     default: return { ok: false, error: '不支持此操作，请重新加载扩展以更新后台。' };
   }
-  // Editing layout or restoring records must not silently sweep unrelated history.
-  if (retentionChanged.length) cleanupClosedPages(workspace, retentionChanged);
   return { ok: true };
 }
 

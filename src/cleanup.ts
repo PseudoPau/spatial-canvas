@@ -13,10 +13,13 @@ export function planCleanup(workspace: Workspace, options: CleanupOptions, now =
   const research = new Set(pages.filter((page) => researchReasons(workspace, page).length).map((page) => page.id));
   const duplicates = new Set<string>();
   if (options.target === 'duplicates') {
+    const pathIds = new Set(pages.flatMap((page) => page.openerNodeId ? [page.id, page.openerNodeId] : []));
     const byUrl = new Map<string, PageNode[]>();
     for (const page of pages) {
+      if (pathIds.has(page.id)) continue;
       const url = canonicalUrl(page);
-      if (url) byUrl.set(url, [...(byUrl.get(url) ?? []), page]);
+      const key = `${page.drillId ?? ''}\n${url}`;
+      if (url) byUrl.set(key, [...(byUrl.get(key) ?? []), page]);
     }
     const rank = (page: PageNode) => (research.has(page.id) ? 8 : 0) + (isStarred(page) ? 4 : 0) + (page.status === 'open' ? 2 : 0);
     for (const group of byUrl.values()) {

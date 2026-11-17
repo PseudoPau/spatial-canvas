@@ -9,7 +9,7 @@ const presets: { id: CleanupPreset; title: string; detail: string }[] = [
   { id: 'closed', title: '清理全部已关闭', detail: '包含星标和研究资料' },
   { id: 'selection', title: '清理选中项', detail: '使用列表勾选或画布框选' },
   { id: 'view', title: '清理当前视图', detail: '沿用当前搜索与分组范围' },
-  { id: 'duplicates', title: '清理重复网址', detail: '相同完整网址留一份' },
+  { id: 'duplicates', title: '清理重复网址', detail: '同一探索内的孤立重复记录' },
   { id: 'invalid', title: '清理无效网址', detail: '空网址及非 HTTP/HTTPS 记录' },
   { id: 'all', title: '清空画布', detail: '移除全部网页和分组' },
 ];
@@ -88,7 +88,7 @@ export default function CleanupDialog({ workspace, viewIds, selectionIds, initia
         <label className="cleanup-check"><input type="checkbox" checked={settings.closeTabs} onChange={(event) => setSettings({ ...settings, closeTabs: event.target.checked })} />同时关闭对应标签页<span>不勾选则只移出画布，网页仍可继续浏览</span></label>
         {preset === 'all' && <label className="cleanup-check"><input type="checkbox" checked={!!settings.clearSessions} onChange={(event) => setSettings({ ...settings, clearSessions: event.target.checked })} />同时移除研究会话<span>仅在不限状态、网站和时间时生效</span></label>}
       </fieldset>
-      {preset === 'duplicates' && <p className="cleanup-explanation">按完整网址比较（保留查询参数和片段），优先留下有研究内容、主动星标、打开中或最近使用的那一份。</p>}
+      {preset === 'duplicates' && <p className="cleanup-explanation">只比较同一探索内没有来源和后续路径的孤立节点，按完整网址保留一份；路径中的重复访问和不同探索中的同一网址不会被合并。</p>}
       <div className="cleanup-summary" aria-live="polite"><strong>将移除 {plan.ids.length} 个网页</strong><span>保护 {plan.protectedResearchCount} 个研究节点 · {plan.protectedStarredCount} 个星标节点</span>
         <span>{plan.openCount ? settings.closeTabs ? `同时关闭 ${plan.openCount} 个标签页` : `${plan.openCount} 个标签页继续打开；跳转网址或重启浏览器后会重新捕获` : '不影响打开中的标签页'}</span>
         <span>移除 {plan.groupCount} 个分组 · {plan.sessionCount} 个研究会话 · 整批可撤销</span></div>

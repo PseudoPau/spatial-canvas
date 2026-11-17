@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spatial Canvas — Drill 工作流验证</title></head>
+<body><div id="root"></div><script type="module">
+  import { emptyWorkspace } from '/src/types.ts';
+  import { recordNavigation } from '/src/navigation.ts';
+  import { closePages } from '/src/lifecycle.ts';
+  const w = emptyWorkspace(); let document = 0;
+  function step(url, title, type = 'link', tabId = 1, openerTabId) {
+    return recordNavigation(w, { id: tabId, url, title, windowId: 1, openerTabId }, { url, transitionType: type, documentId: `test-${document++}` });
+  }
+  const a = step('https://example.com/question', '从问题出发：城市为什么在夜晚更热？', 'typed');
+  w.drills[a.drillId].question = '为什么城市夜晚更热？';
+  const b = step('https://example.com/article', '城市热岛效应的几种解释');
+  const c = step('https://example.com/paper', '建筑蓄热与夜间温度 · 研究论文');
+  c.note = '下一步核对不同材质的热容量。';
+  const d = step('https://example.com/data', '不同城市的夜间温度数据', 'link', 2, 1);
+  closePages(w, [d.id]);
+  const e = step('https://example.com/other', '另一个问题：树荫能降低多少温度？', 'typed');
+  w.drills[e.drillId].question = '树荫能降低多少温度？';
+  localStorage.setItem('spatial-canvas-preview-v3', JSON.stringify(w));
+  await import('/src/main.tsx');
+</script></body></html>

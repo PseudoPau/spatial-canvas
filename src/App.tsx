@@ -16,6 +16,9 @@ import { previewWorkspace } from './preview';
 import { acceptsWorkspace, cleanupExtension } from './cleanupClient';
 import { useAppearance } from './useAppearance';
 import AppearanceDialog from './AppearanceDialog';
+import DrillNavigation, { drillStateLabel } from './DrillNavigation';
+import DrillDialog from './DrillDialog';
+import { drillTitle, drillState } from './drills';
 
 type FlowNode = Node<PageCardData | GroupCardData>;
 type Filter = 'all' | 'open' | 'saved' | 'starred' | 'closed' | `group:${string}`;
@@ -23,11 +26,13 @@ const nodeTypes = { page: PageCard, group: GroupCard };
 const isExtension = !!globalThis.chrome?.runtime?.id;
 const PREVIEW_KEY = 'spatial-canvas-preview-v3';
 const reasonLabels: Record<string, string> = { 'Saved by you': '主动保留', 'Legacy retention': '旧版留存（可按规则清理）', 'Has a note': '有笔记', 'Has tags': '有标签', 'In a group': '已分组', 'Has a manual relationship': '有手动关联' };
-const explainRetention = (reasons: string[]) => reasons.length ? reasons.map((reason) => reasonLabels[reason]).join(' · ') : '临时浏览，关闭标签页后自动清理';
+const explainRetention = (reasons: string[]) => reasons.length ? reasons.map((reason) => reasonLabels[reason]).join(' · ') : '浏览步骤，关闭后暂存；主动清理时移除';
 
 function CanvasApp() {
   const { appearance, update: updateAppearance, saveError: appearanceError } = useAppearance();
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [selectedDrillId, setSelectedDrillId] = useState<string>();
+  const [drillEditor, setDrillEditor] = useState<'new' | 'edit' | 'split' | 'delete'>();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const workspaceRef = useRef<Workspace | null>(null);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
@@ -109,11 +114,11 @@ function CanvasApp() {
   const openPage = useCallback((id: string) => { void act({ type: 'page:focus', id }, isExtension ? undefined : '已模拟打开网页。安装扩展后将切换到真实标签页。'); }, [act]);
   const deletePages = useCallback((ids: string[]) => { void act({ type: 'pages:delete', ids }, '已移除记录并关闭对应网页，可撤销。'); setMenu(undefined); }, [act]);
   const deletePage = useCallback((id: string) => deletePages([id]), [deletePages]);
-  const closePages = useCallback((ids: string[]) => { void act({ type: 'pages:close', ids }, '已关闭网页：临时节点已清理，整理过的内容已保留。'); setMenu(undefined); }, [act]);
+  const closePages = useCallback((ids: string[]) => { void act({ type: 'pages:close', ids }, '已关闭网页，浏览步骤和路径已暂存。'); setMenu(undefined); }, [act]);
   const closePage = useCallback((id: string) => closePages([id]), [closePages]);
   const savePages = useCallback((ids: string[], saved: boolean) => { void act({ type: 'pages:save', ids, saved }, saved ? '已保留，关闭标签页后仍留在画布。' : '已取消主动保留；有笔记、标签、分组或关联的内容仍会保留。'); }, [act]);
   const savePage = useCallback((id: string, saved: boolean) => savePages([id], saved), [savePages]);
-  const ungroup = useCallback((id: string) => { void act({ type: 'group:delete', id }, '已解散分组，未保留的关闭节点已清理（可撤销）。'); }, [act]);
+  const ungroup = useCallback((id: string) => { void act({ type: 'group:delete', id }, '已解散分组，浏览路径仍然保留。'); }, [act]);
   const undo = useCallback(() => { void act({ type: 'workspace:undo' }, '已撤销最近一次移除，原有笔记、分组和星标状态已恢复。'); }, [act]);
   const saveEntity = useCallback((kind: 'page' | 'group', id: string, patch: EntityPatch) => act({ type: 'entity:update', kind, id, patch }), [act]);
   const onSelectionChange = useCallback(({ nodes: selected }: { nodes: Node[] }) => {
@@ -142,12 +147,13 @@ function CanvasApp() {
   const visiblePages = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
     return Object.values(workspace?.pages ?? {}).filter((page) => {
+      if (selectedDrillId && page.drillId !== selectedDrillId) return false;
       const inFilter = filter === 'all' || (filter === 'open' && page.status === 'open') ||
         (filter === 'closed' && page.status === 'closed') || (filter === 'saved' && researched.has(page.id)) || (filter === 'starred' && isStarred(page)) ||
         (filter.startsWith('group:') && workspace?.groups[filter.slice(6)]?.memberIds.includes(page.id));
       return inFilter && (!term || `${page.title} ${page.url} ${page.note} ${page.tags.join(' ')}`.toLocaleLowerCase().includes(term));
     }).sort((a, b) => (b.lastActiveAt ?? b.updatedAt) - (a.lastActiveAt ?? a.updatedAt));
-  }, [workspace, query, filter, researched]);
+  }, [workspace, query, filter, researched, selectedDrillId]);
   const visibleIds = useMemo(() => new Set(visiblePages.map((page) => page.id)), [visiblePages]);
   const runCleanup = async (options: CleanupOptions) => {
     dragging.current = false;
@@ -200,6 +206,17 @@ function CanvasApp() {
   }, [workspace, selectedRelationId, visibleIds]);
 
   const motionDuration = appearance.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250;
+  const fittedView = useRef('');
+  const viewKey = `${selectedDrillId ?? ''}:${filter}:${query}`;
+  useEffect(() => {
+    if (fittedView.current === viewKey || !visibleIds.size) return;
+    let second = 0;
+    const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => {
+      fittedView.current = viewKey;
+      void flow.fitView({ nodes: [...visibleIds].map((id) => ({ id })), padding: 0.3, maxZoom: 1, duration: motionDuration });
+    }); });
+    return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
+  }, [flow, viewKey, visibleIds, motionDuration]);
   const fit = useCallback((ids?: string[]) => { void flow.fitView({ nodes: (ids ?? [...visibleIds]).map((id) => ({ id })), padding: 0.3, maxZoom: 1, duration: motionDuration }); }, [flow, visibleIds, motionDuration]);
   const focusCard = (id: string) => {
     setSelection([id]); setInspectorDismissed(false); setSelectedRelationId(undefined);
@@ -226,7 +243,7 @@ function CanvasApp() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (appearanceOpen) return;
+      if (appearanceOpen || drillEditor) return;
       const target = event.target as HTMLElement;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); searchRef.current?.focus(); return; }
       if (target.closest('input, textarea, select, [contenteditable="true"]') || helpOpen || sessionFormOpen || cleanupPreset) return;
@@ -247,7 +264,7 @@ function CanvasApp() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [act, undo, visibleIds, selectedPageIds, selectedGroupIds, selectedRelationId, createGroup, deletePages, ungroup, fit, helpOpen, sessionFormOpen, cleanupPreset, appearanceOpen]);
+  }, [act, undo, visibleIds, selectedPageIds, selectedGroupIds, selectedRelationId, createGroup, deletePages, ungroup, fit, helpOpen, sessionFormOpen, cleanupPreset, appearanceOpen, drillEditor]);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(undefined);
@@ -277,17 +294,21 @@ function CanvasApp() {
 
   if (!workspace) return <div className="loading"><span className="logo-mark">S</span><p>{loadError || '正在恢复你的研究空间…'}</p>{loadError && <button className="primary" onClick={() => location.reload()}>重新加载</button>}</div>;
   const pages = Object.values(workspace.pages);
-  const counts = { all: pages.length, open: pages.filter((page) => page.status === 'open').length, saved: researched.size, starred: pages.filter(isStarred).length, closed: pages.filter((page) => page.status === 'closed').length };
+  const scopePages = selectedDrillId ? pages.filter((page) => page.drillId === selectedDrillId) : pages;
+  const counts = { all: scopePages.length, open: scopePages.filter((page) => page.status === 'open').length, saved: scopePages.filter((page) => researched.has(page.id)).length, starred: scopePages.filter(isStarred).length, closed: scopePages.filter((page) => page.status === 'closed').length };
   const lastSelected = selection[selection.length - 1];
   const selectedEntity = workspace.pages[lastSelected] ? { kind: 'page' as const, value: workspace.pages[lastSelected] } : workspace.groups[lastSelected] ? { kind: 'group' as const, value: workspace.groups[lastSelected] } : undefined;
   const activeTitle = filter.startsWith('group:') ? workspace.groups[filter.slice(6)]?.title : ({ all: '探索画布', open: '正在浏览', saved: '研究资料', starred: '主动星标', closed: '已收起的网页' } as Record<string, string>)[filter];
   const menuPage = menu && workspace.pages[menu.id];
+  const selectedDrill = selectedDrillId ? workspace.drills[selectedDrillId] : undefined;
+  const selectDrill = (id?: string) => { setSelectedDrillId(id); setFilter('all'); setQuery(''); setInspectorDismissed(true); setSelection([]); };
 
   return <main className="research-app">
     <aside className="navigation" aria-label="研究导航">
       <div className="nav-brand"><span className="logo-mark">S</span><div><strong>Spatial Canvas</strong><small>让探索留下线索</small></div></div>
       {!isExtension && <div className="preview-badge">交互预览 <span>本地自动保存</span></div>}
-      <span className="nav-section-title">我的空间</span>
+      <DrillNavigation workspace={workspace} selected={selectedDrillId} onSelect={selectDrill} onCreate={() => setDrillEditor('new')} />
+      <span className="nav-section-title">网页筛选</span>
       <nav className="filter-list">{([['all', '◈', '探索画布'], ['open', '◉', '正在浏览'], ['saved', '◆', '研究资料'], ['starred', '☆', '主动星标'], ['closed', '◷', '已收起']] as const).map(([key, icon, label]) =>
         <button key={key} className={filter === key ? 'active' : ''} onClick={() => { setFilter(key); setInspectorDismissed(true); }}><span>{icon}</span>{label}<small>{counts[key]}</small></button>)}</nav>
       <div className="nav-section-heading"><span className="nav-section-title">主题分组</span><button title="将选中网页组成一组" aria-label="创建分组" disabled={!selectedPageIds.length} onClick={createGroup}>+</button></div>
@@ -301,12 +322,12 @@ function CanvasApp() {
       <div className="nav-footer"><button className="appearance-open" onClick={() => setAppearanceOpen(true)}>◐ 外观与阅读</button><span><i className="live-dot" /> 数据保存在本机</span><div><button onClick={download}>导出备份</button><button onClick={() => importRef.current?.click()} disabled={busy}>导入</button><button onClick={() => setHelpOpen(true)} aria-label="使用帮助">?</button></div></div>
       <input hidden type="file" accept="application/json,.json" ref={importRef} onChange={(event) => void importFile(event.target.files?.[0])} />
     </aside>
-    <section className="main-space">
-      <header className="workspace-header"><div><span className="eyebrow">RESEARCH SPACE</span><h1>{activeTitle}</h1></div>
+    <section className={`main-space ${selectedDrill ? 'has-drill' : ''}`}>
+      <header className="workspace-header"><div><span className="eyebrow">RESEARCH SPACE</span><h1>{selectedDrill ? drillTitle(workspace, selectedDrill) : activeTitle}</h1></div>
         <label className="search"><span>⌕</span><input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索标题、网址、笔记、标签" aria-label="搜索网页" /><kbd>Ctrl F</kbd>{query && <button aria-label="清空搜索" onClick={() => setQuery('')}>×</button>}</label>
         <button className="secondary undo-button" onClick={undo} disabled={!workspace.undo.length} title="撤销最近一次节点移除（Ctrl+Z）">↶ <span>撤销移除</span></button>
         <button className="secondary cleanup-open" onClick={() => setCleanupPreset('safe')}>清理画布</button>
-        <button className="primary" disabled={!pages.length} onClick={() => setSessionFormOpen(true)}>保存会话</button>
+        <button className="primary" disabled={!scopePages.length} onClick={() => setSessionFormOpen(true)}>保存会话</button>
       </header>
       <div className="canvas-subbar"><div><span>{visiblePages.length} 个网页</span><i /> <span>实线：打开路径</span><span className="manual-key">┄ 手动关联</span></div><div>
         {filter === 'closed' && <button onClick={() => setCleanupPreset('view')}>清理当前结果…</button>}
@@ -314,6 +335,18 @@ function CanvasApp() {
         <button onClick={() => void act({ type: 'workspace:organize' }, '已整理自动布局，手动放置的位置已保留。')} disabled={!pages.length}>⌁ 整理布局</button>
         <button onClick={() => fit()} disabled={!visiblePages.length}>⛶ 适应视图</button>
       </div></div>
+      {selectedDrill && <section className="drill-focus" aria-label="当前探索问题">
+        <div><span className="eyebrow">DRILL · {drillStateLabel[drillState(workspace, selectedDrill.id)]}</span><h2>{selectedDrill.question || '这次探索想回答什么？'}</h2>
+          {selectedDrill.summary && <details><summary>阶段结论</summary><p>{selectedDrill.summary}</p></details>}
+          {workspace.pendingDrillId === selectedDrill.id && <p>下一次从地址栏开始的探索将接到这个问题。</p>}
+        </div><div className="drill-actions"><button onClick={() => setDrillEditor('edit')}>编辑问题与结论</button>
+          <button onClick={() => void act({ type: 'drill:activate', id: selectedDrill.id }, '下一次从地址栏开始的探索将接到此问题。')}>接入下一次探索</button>
+          <button onClick={() => void act({ type: 'drill:update', id: selectedDrill.id, archived: !selectedDrill.archived }, selectedDrill.archived ? '已取消归档。' : '已归档，资料和路径仍保留。')}>{selectedDrill.archived ? '取消归档' : '归档'}</button>
+          <button onClick={() => setCleanupPreset('view')}>清理此探索</button>
+          <button onClick={() => setDrillEditor('delete')}>删除探索…</button>
+          <select aria-label="并入另一条探索" value="" onChange={(event) => { const targetId = event.target.value; void act({ type: 'drill:merge', sourceId: selectedDrill.id, targetId }, '已合并探索，原来的问题保留在阶段结论中。').then((ok) => { if (ok) selectDrill(targetId); }); }}><option value="" disabled>并入其他探索…</option>{Object.values(workspace.drills).filter((drill) => drill.id !== selectedDrill.id).map((drill) => <option key={drill.id} value={drill.id}>{drillTitle(workspace, drill)}</option>)}</select>
+        </div>
+      </section>}
       <div className="canvas-area">
         <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onlyRenderVisibleElements
           onNodesChange={onNodesChange}
@@ -345,7 +378,7 @@ function CanvasApp() {
           {appearance.minimap && pages.length > 10 && <MiniMap pannable zoomable nodeColor={(node) => node.type === 'group' ? 'var(--accent-soft)' : 'var(--accent)'} maskColor="var(--minimap-mask)" />}
         </ReactFlow>
         {relationMode && <div className="mode-banner">{relationSourceId ? '再点击一个网页，建立关联' : '点击作为起点的网页'}<button onClick={() => { setRelationMode(false); setRelationSourceId(undefined); }}>取消</button></div>}
-        {!visiblePages.length && <div className="empty-state"><div className="empty-orbit"><span /></div><h2>{pages.length ? '这里还没有匹配的网页' : '从一个问题，走向新的线索'}</h2><p>{pages.length ? '试试其他关键词，或返回探索画布。' : '打开网页，探索路径会自动出现。点击 ☆ 或添加笔记，让值得保留的内容留下来。'}</p>{pages.length > 0 && <button className="secondary" onClick={() => { setFilter('all'); setQuery(''); }}>查看全部网页</button>}</div>}
+        {!visiblePages.length && <div className="empty-state"><div className="empty-orbit"><span /></div><h2>{selectedDrill && !scopePages.length ? '问题已留下，开始寻找线索' : scopePages.length ? '这里还没有匹配的网页' : '从一个问题，走向新的线索'}</h2><p>{scopePages.length ? '试试其他关键词，或清除网页筛选。' : selectedDrill ? '从浏览器地址栏打开网址或搜索问题。需要继续这个问题时，点击“接入下一次探索”。' : '打开网页，探索路径会自动出现。关闭后暂存，随时回来继续。'}</p>{scopePages.length > 0 && <button className="secondary" onClick={() => { setFilter('all'); setQuery(''); }}>查看全部网页</button>}</div>}
         {(query || filter !== 'all') && visiblePages.length > 0 && <ResultsPanel key={`${filter}:${query}`} pages={visiblePages}
           selection={selection} searching={!!query} onFit={() => fit()} onFocus={focusCard} onSelect={toggleSelection} />}
         {selectedRelationId && <div className="edge-actions"><span>手动关联</span><button className="secondary danger" onClick={() => { void act({ type: 'relation:delete', id: selectedRelationId }, '关联已移除。'); setSelectedRelationId(undefined); }}>移除连线</button></div>}
@@ -355,6 +388,7 @@ function CanvasApp() {
           {selectedPageIds.length > 1 && <select aria-label="对齐选中卡片" value="" onChange={(event) => void act({ type: 'pages:align', ids: selectedPageIds, mode: event.target.value as AlignMode })}><option value="" disabled>对齐…</option><option value="left">左对齐</option><option value="center">水平居中</option><option value="right">右对齐</option><option value="top">顶部对齐</option><option value="middle">垂直居中</option><option value="bottom">底部对齐</option><option value="distribute-horizontal">水平分布</option><option value="distribute-vertical">垂直分布</option></select>}
           <button className="danger" onClick={() => deletePages(selectedPageIds)}>移除</button></>}
           {selectedPageIds.length > 0 && <button onClick={() => setCleanupPreset('selection')}>清理选中项…</button>}
+          {selectedPageIds.length === 1 && <button onClick={() => setDrillEditor('split')}>分支独立探索</button>}
           {selectedGroupIds.length > 0 && <button onClick={() => selectedGroupIds.forEach(ungroup)}>解散分组</button>}
         </div>}
         {!selection.length && <div className="canvas-hint"><span>拖动框选</span><i /><span>中键 / 右键拖动平移</span><i /><span>双击打开网页</span><i /><span>? 快捷键</span></div>}
@@ -365,12 +399,26 @@ function CanvasApp() {
       onClosePage={closePage} onDeletePage={deletePage} onSavePage={savePage}
       retentionLabel={selectedEntity?.kind === 'page' ? explainRetention(retention.get(selectedEntity.value.id) ?? []) : undefined} />}
     {notice && <div className="toast" role="status">{notice}<button aria-label="关闭提示" onClick={() => setNotice('')}>×</button></div>}
+    {drillEditor && <DrillDialog drill={drillEditor === 'edit' || drillEditor === 'delete' ? selectedDrill : undefined} deleting={drillEditor === 'delete'} pageCount={scopePages.length} splitting={drillEditor === 'split'} onClose={() => setDrillEditor(undefined)} onSave={async (question, summary) => {
+      let response;
+      if (drillEditor === 'delete' && selectedDrill) { response = await send({ type: 'drill:delete', id: selectedDrill.id }); if (response.ok) { selectDrill(undefined); flash('已删除整条探索，可通过撤销恢复。'); } }
+      else if (drillEditor === 'edit' && selectedDrill) response = await send({ type: 'drill:update', id: selectedDrill.id, question, summary });
+      else if (drillEditor === 'split' && selectedPageIds[0]) response = await send({ type: 'drill:split', pageId: selectedPageIds[0], question });
+      else {
+        response = await send({ type: 'drill:create', question, summary });
+        if (response.ok && response.drillId) {
+          selectDrill(response.drillId);
+        }
+      }
+      if (response.ok) { const latest = await send({ type: 'workspace:get' }); if (latest.ok && latest.workspace) installWorkspace(migrateWorkspace(latest.workspace)); }
+      return response;
+    }} />}
     {appearanceOpen && <AppearanceDialog value={appearance} onChange={updateAppearance} onClose={() => setAppearanceOpen(false)} saveError={appearanceError} />}
     {cleanupPreset && <CleanupDialog workspace={workspace} initialPreset={cleanupPreset} viewIds={[...visibleIds]} selectionIds={selectedPageIds}
       onClose={() => setCleanupPreset(undefined)} onRun={runCleanup} onExport={download} />}
     {menu && menuPage && <div className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu"><button onClick={() => openPage(menu.id)}>{menuPage.status === 'open' ? '前往网页' : '重新打开'}</button><button onClick={() => savePage(menu.id, !isStarred(menuPage))}>{isStarred(menuPage) ? '取消主动保留' : '保留网页'}</button><button onClick={() => void copyLinks([menu.id])}>复制链接</button>{menuPage.status === 'open' && <button onClick={() => closePage(menu.id)}>关闭标签页</button>}<button className="danger" onClick={() => deletePage(menu.id)}>移除记录（可撤销）</button></div>}
-    {sessionFormOpen && <div className="modal-backdrop" onClick={() => setSessionFormOpen(false)}><section className="dialog" role="dialog" aria-modal="true" aria-labelledby="session-title" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Escape') setSessionFormOpen(false); }}><button className="dialog-close" aria-label="关闭对话框" onClick={() => setSessionFormOpen(false)}>×</button><span className="eyebrow">SAVE YOUR PROGRESS</span><h2 id="session-title">为这次探索留一个起点</h2><p>保存{selectedPageIds.length ? `选中的 ${selectedPageIds.length}` : `画布中的 ${pages.length}`} 个网页，以及笔记、分组和关联。下次恢复时会合并到画布。</p><form onSubmit={(event) => { event.preventDefault(); void act({ type: 'session:save', title: sessionName, ids: selectedPageIds.length ? selectedPageIds : undefined }, '研究会话已保存。').then((ok) => { if (ok) { setSessionFormOpen(false); setSessionName(''); } }); }}><label className="field"><span>会话名称</span><input autoFocus maxLength={100} value={sessionName} onChange={(event) => setSessionName(event.target.value)} placeholder="例如：画布浏览器 · 第一轮调研" required /></label><button className="primary wide" type="submit">保存研究会话</button></form></section></div>}
-    {helpOpen && <div className="modal-backdrop" onClick={() => setHelpOpen(false)}><section className="dialog" role="dialog" aria-modal="true" aria-labelledby="help-title" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Escape') setHelpOpen(false); }}><button autoFocus className="dialog-close" aria-label="关闭帮助" onClick={() => setHelpOpen(false)}>×</button><span className="eyebrow">A LITTLE ROOM TO THINK</span><h2 id="help-title">探索可以发散，线索不会散落</h2><p>普通网页是临时节点，关闭后自动清理。点击 ☆，或添加笔记、标签、分组、手动关系，网页就会保留。</p><p>“收起”关闭标签页；“移除”同时移除记录。最近 20 次节点移除可撤销。保存会话可以留住一个阶段的完整资料。</p><dl className="shortcuts"><dt>搜索网页</dt><dd>Ctrl / ⌘ F</dd><dt>全选当前视图</dt><dd>Ctrl / ⌘ A</dd><dt>撤销节点移除</dt><dd>Ctrl / ⌘ Z</dd><dt>创建分组</dt><dd>G</dd><dt>适应选中 / 全部</dt><dd>F</dd><dt>移除选中内容</dt><dd>Delete</dd><dt>退出当前操作</dt><dd>Esc</dd></dl>{!isExtension && <p className="help-note">当前是交互预览，所有操作使用示例数据。要跟踪真实网页，请在 Edge 扩展页加载项目的 dist 文件夹。</p>}</section></div>}
+    {sessionFormOpen && <div className="modal-backdrop" onClick={() => setSessionFormOpen(false)}><section className="dialog" role="dialog" aria-modal="true" aria-labelledby="session-title" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Escape') setSessionFormOpen(false); }}><button className="dialog-close" aria-label="关闭对话框" onClick={() => setSessionFormOpen(false)}>×</button><span className="eyebrow">SAVE YOUR PROGRESS</span><h2 id="session-title">为这次探索留一个起点</h2><p>保存{selectedPageIds.length ? `选中的 ${selectedPageIds.length}` : `当前探索范围的 ${scopePages.length}`} 个网页，以及笔记、分组和关联。下次恢复时会合并到画布。</p><form onSubmit={(event) => { event.preventDefault(); void act({ type: 'session:save', title: sessionName, ids: selectedPageIds.length ? selectedPageIds : scopePages.map((page) => page.id) }, '研究会话已保存。').then((ok) => { if (ok) { setSessionFormOpen(false); setSessionName(''); } }); }}><label className="field"><span>会话名称</span><input autoFocus maxLength={100} value={sessionName} onChange={(event) => setSessionName(event.target.value)} placeholder="例如：画布浏览器 · 第一轮调研" required /></label><button className="primary wide" type="submit">保存研究会话</button></form></section></div>}
+    {helpOpen && <div className="modal-backdrop" onClick={() => setHelpOpen(false)}><section className="dialog" role="dialog" aria-modal="true" aria-labelledby="help-title" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Escape') setHelpOpen(false); }}><button autoFocus className="dialog-close" aria-label="关闭帮助" onClick={() => setHelpOpen(false)}>×</button><span className="eyebrow">A LITTLE ROOM TO THINK</span><h2 id="help-title">探索可以发散，线索不会散落</h2><p>一个问题是一条 drill。网页跳转会留下步骤和分支，关闭标签页后路径置灰暂存；主动清理才移除记录。</p><p>地址栏开始新探索，链接跳转延续当前路径。可把分支独立探索，也可合并问题。“收起”关闭标签页；“移除”同时移除记录。最近 20 次节点移除可撤销。保存会话可以留住一个阶段的完整资料。</p><dl className="shortcuts"><dt>搜索网页</dt><dd>Ctrl / ⌘ F</dd><dt>全选当前视图</dt><dd>Ctrl / ⌘ A</dd><dt>撤销节点移除</dt><dd>Ctrl / ⌘ Z</dd><dt>创建分组</dt><dd>G</dd><dt>适应选中 / 全部</dt><dd>F</dd><dt>移除选中内容</dt><dd>Delete</dd><dt>退出当前操作</dt><dd>Esc</dd></dl>{!isExtension && <p className="help-note">当前是交互预览，所有操作使用示例数据。要跟踪真实网页，请在 Edge 扩展页加载项目的 dist 文件夹。</p>}</section></div>}
   </main>;
 }
 export default function App() { return <ReactFlowProvider><CanvasApp /></ReactFlowProvider>; }

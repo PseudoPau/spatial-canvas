@@ -9,16 +9,17 @@ const page = (id, patch = {}) => ({ id, kind: 'page', title: id, url: `https://e
   manuallyPositioned: false, saved: false, status: 'open', tabId: 1, note: '', tags: [], createdAt: 1, updatedAt: 1, ...patch });
 const space = (...pages) => ({ ...emptyWorkspace(), pages: Object.fromEntries(pages.map((item) => [item.id, item])) });
 
-test('temporary close removes a node and undo restores its original save state', () => {
+test('closing a temporary page parks the step; explicit removal remains undoable', () => {
   const w = space(page('a'));
-  closePages(w, ['a']); assert.equal(w.pages.a, undefined); assert.equal(w.undo.length, 1);
+  closePages(w, ['a']); assert.equal(w.pages.a.status, 'closed'); assert.equal(w.undo.length, 0);
+  removePages(w, ['a']); assert.equal(w.undo.length, 1);
   undoRemoval(w); assert.equal(w.pages.a.status, 'closed'); assert.equal(w.pages.a.tabId, undefined); assert.equal(w.pages.a.saved, false);
 });
-test('each intentional annotation retains a page; layout alone does not', () => {
+test('closing preserves both annotated and unannotated navigation steps', () => {
   for (const patch of [{ saved: true }, { note: 'Evidence' }, { tags: ['read'] }]) {
     const w = space(page('a', patch)); closePages(w, ['a']); assert.equal(w.pages.a.status, 'closed');
   }
-  const w = space(page('a', { manuallyPositioned: true })); closePages(w, ['a']); assert.equal(w.pages.a, undefined);
+  const w = space(page('a', { manuallyPositioned: true })); closePages(w, ['a']); assert.equal(w.pages.a.status, 'closed');
 });
 test('group membership and manual links protect both endpoints', () => {
   const w = space(page('a'), page('b'));
@@ -38,11 +39,11 @@ test('batch removal cleans relationships and empty groups; undo reconstructs the
 });
 test('migration preserves legacy closed records while open unannotated tabs stay temporary', () => {
   const old = space(page('a', { saved: undefined }), page('b', { saved: undefined, status: 'closed' })); old.version = 2; delete old.undo; delete old.sessions;
-  const w = migrateWorkspace(old); assert.equal(w.version, 4); assert.equal(w.pages.a.saved, false); assert.equal(w.pages.b.saved, true); assert.equal(w.pages.b.saveSource, 'legacy');
+  const w = migrateWorkspace(old); assert.equal(w.version, 5); assert.equal(w.pages.a.saved, false); assert.equal(w.pages.b.saved, true); assert.equal(w.pages.b.saveSource, 'legacy');
 });
-test('releasing last retention reason removes a closed card and can be undone', () => {
+test('releasing the last star does not erase a parked navigation step', () => {
   const w = space(page('a', { saved: true, status: 'closed' }));
-  mutateWorkspace(w, { type: 'pages:save', ids: ['a'], saved: false }); assert.equal(w.pages.a, undefined); undoRemoval(w); assert.ok(w.pages.a);
+  mutateWorkspace(w, { type: 'pages:save', ids: ['a'], saved: false }); assert.equal(w.pages.a.status, 'closed'); assert.equal(w.pages.a.saved, false); assert.equal(w.undo.length, 0);
 });
 test('releasing explicit save does not erase notes', () => {
   const w = space(page('a', { saved: true, status: 'closed', note: 'Keep this' }));

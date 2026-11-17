@@ -19,7 +19,7 @@ export default function GroupCard({ data, selected }: NodeProps) {
         <button
           className="ungroup-button nodrag"
           aria-label="解散分组"
-          title="解散分组；没有其他保留依据的已关闭节点会被清理，可撤销"
+          title="解散分组，保留浏览路径，可撤销"
           onClick={(event) => {
             event.stopPropagation();
             group.onUngroup(group.id);

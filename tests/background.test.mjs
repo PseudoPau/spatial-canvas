@@ -5,7 +5,7 @@ import { cleanupExtension } from '../.test-build/src/cleanupClient.js';
 
 const event = () => { const callbacks = []; return { addListener(fn) { callbacks.push(fn); }, emit(...args) { for (const callback of callbacks) callback(...args); }, callbacks }; };
 let moduleId = 0;
-async function setup(initialTabs = [], initialWorkspace = emptyWorkspace()) {
+async function setup(initialTabs = [], initialWorkspace = emptyWorkspace(), navigation = false) {
   const tabs = new Map(initialTabs.map((tab) => [tab.id, { windowId: 1, active: false, title: tab.url, ...tab }]));
   let data = { [STORAGE_KEY]: structuredClone(initialWorkspace) };
   let nextTab = 1000;
@@ -23,6 +23,7 @@ async function setup(initialTabs = [], initialWorkspace = emptyWorkspace()) {
       create: async ({ url, active }) => { const tab = { id: nextTab++, url, active, windowId: 1, title: url }; tabs.set(tab.id, tab); chrome.tabs.onCreated.emit(tab); return structuredClone(tab); },
     },
   };
+  if (navigation) chrome.webNavigation = { onCommitted: event(), onHistoryStateUpdated: event() };
   globalThis.chrome = chrome;
   await import(`../.test-build/src/background.js?run=${moduleId++}`);
   const request = (value) => new Promise((resolve) => chrome.runtime.onMessage.callbacks[0](value, { id: 'test' }, resolve));
@@ -31,12 +32,12 @@ async function setup(initialTabs = [], initialWorkspace = emptyWorkspace()) {
   return { chrome, tabs, request, state, failureIds };
 }
 
-test('browser close naturally removes temporary page; saved page persists', async () => {
+test('browser close parks both temporary and saved pages', async () => {
   const h = await setup([{ id: 1, url: 'https://a.test/' }, { id: 2, url: 'https://b.test/' }]);
   const initial = await h.state(); const a = Object.values(initial.pages).find((page) => page.tabId === 1); const b = Object.values(initial.pages).find((page) => page.tabId === 2);
   await h.request({ type: 'pages:save', ids: [b.id], saved: true });
   await h.chrome.tabs.remove(1); await h.chrome.tabs.remove(2);
-  const w = await h.state(); assert.equal(w.pages[a.id], undefined); assert.equal(w.pages[b.id].status, 'closed');
+  const w = await h.state(); assert.equal(w.pages[a.id].status, 'closed'); assert.equal(w.pages[b.id].status, 'closed');
 });
 test('reopen binds original node before creation event and repeated opens do not duplicate', async () => {
   const h = await setup([{ id: 1, url: 'https://a.test/' }]); const id = Object.keys((await h.state()).pages)[0];
@@ -55,9 +56,9 @@ test('internal URLs, empty tabs and private browsing do not pollute the canvas',
   const h = await setup([{ id: 1, url: 'edge://newtab/' }, { id: 2, url: '' }, { id: 3, url: 'https://private.test/', incognito: true }]);
   assert.equal(Object.keys((await h.state()).pages).length, 0);
 });
-test('navigation to browser UI detaches and removes a temporary page', async () => {
+test('navigation to browser UI parks the previous page', async () => {
   const h = await setup([{ id: 1, url: 'https://a.test/' }]); h.tabs.get(1).url = 'edge://settings/'; h.chrome.tabs.onUpdated.emit(1);
-  assert.equal(Object.keys((await h.state()).pages).length, 0);
+  assert.equal(Object.values((await h.state()).pages)[0].status, 'closed');
 });
 test('late activation and update events do not resurrect deleted nodes', async () => {
   const h = await setup([{ id: 1, url: 'https://a.test/' }]); const id = Object.keys((await h.state()).pages)[0];
@@ -78,7 +79,7 @@ test('browser restart remaps session tab IDs by URL without duplicate cards', as
 test('tab replacement transfers binding and closure uses the replacement ID', async () => {
   const h = await setup([{ id: 1, url: 'https://a.test/' }]); const id = Object.keys((await h.state()).pages)[0];
   h.tabs.delete(1); h.tabs.set(2, { id: 2, url: 'https://a.test/', windowId: 1 }); h.chrome.tabs.onReplaced.emit(2, 1);
-  assert.equal((await h.state()).pages[id].tabId, 2); await h.chrome.tabs.remove(2); assert.equal((await h.state()).pages[id], undefined);
+  assert.equal((await h.state()).pages[id].tabId, 2); await h.chrome.tabs.remove(2); assert.equal((await h.state()).pages[id].status, 'closed');
 });
 test('separate live tabs with equal URLs retain separate identities', async () => {
   const h = await setup([{ id: 1, url: 'https://a.test/' }, { id: 2, url: 'https://a.test/' }]); assert.equal(Object.keys((await h.state()).pages).length, 2);
@@ -140,4 +141,40 @@ test('cleanup honors notes added after the preview and rechecks the current stat
   await h.request({ type: 'entity:update', kind: 'page', id, patch: { note: 'New evidence' } });
   const response = await h.request({ type: 'workspace:cleanup', options: { ...cleanupAll, preserveResearch: true, closeTabs: true } });
   assert.equal(response.removedCount, 0); assert.equal(h.tabs.size, 1); assert.ok((await h.state()).pages[id]);
+});
+
+test('committed navigation owns transitions even when tab updates arrive first', async () => {
+  const h = await setup([{ id: 1, url: 'https://a.test/' }], emptyWorkspace(), true);
+  const a = Object.values((await h.state()).pages)[0];
+  h.chrome.webNavigation.onCommitted.emit({ tabId: 1, frameId: 0, url: a.url, documentId: 'a', transitionType: 'typed', transitionQualifiers: [] }); await h.state();
+  h.tabs.get(1).url = 'https://b.test/'; h.chrome.tabs.onUpdated.emit(1);
+  assert.equal(Object.keys((await h.state()).pages).length, 1);
+  h.chrome.webNavigation.onCommitted.emit({ tabId: 1, frameId: 0, url: 'https://b.test/', documentId: 'b', transitionType: 'link', transitionQualifiers: [] });
+  let w = await h.state(); const b = Object.values(w.pages).find((page) => page.url === 'https://b.test/'); assert.equal(b.openerNodeId, a.id);
+  h.chrome.webNavigation.onCommitted.emit({ tabId: 1, frameId: 2, url: 'https://iframe.test/', documentId: 'frame', transitionType: 'link' });
+  assert.equal(Object.keys((await h.state()).pages).length, 2);
+  h.tabs.get(1).url = 'https://c.test/'; h.chrome.webNavigation.onCommitted.emit({ tabId: 1, frameId: 0, url: 'https://c.test/', documentId: 'c', transitionType: 'typed', transitionQualifiers: ['from_address_bar'] });
+  w = await h.state(); const c = Object.values(w.pages).find((page) => page.url === 'https://c.test/'); assert.notEqual(c.drillId, a.drillId); assert.equal(c.openerNodeId, undefined);
+});
+
+test('new-tab provisional URLs are not recorded before commit and opener identity survives parent navigation', async () => {
+  const h = await setup([{ id: 1, url: 'https://a.test/' }], emptyWorkspace(), true);
+  const a = Object.values((await h.state()).pages)[0];
+  h.tabs.set(2, { id: 2, openerTabId: 1, url: 'https://redirect.test/', status: 'loading' });
+  h.chrome.tabs.onCreated.emit(h.tabs.get(2)); h.chrome.tabs.onUpdated.emit(2); await h.state();
+  assert.equal(Object.keys((await h.state()).pages).length, 1);
+  h.tabs.get(1).url = 'https://other.test/';
+  h.chrome.webNavigation.onCommitted.emit({ tabId: 1, frameId: 0, url: 'https://other.test/', transitionType: 'typed', documentId: 'other' });
+  h.tabs.get(2).url = 'https://destination.test/';
+  h.chrome.webNavigation.onCommitted.emit({ tabId: 2, frameId: 0, url: 'https://destination.test/', transitionType: 'link', documentId: 'destination' });
+  const w = await h.state(); const child = Object.values(w.pages).find((page) => page.tabId === 2);
+  assert.equal(child.openerNodeId, a.id); assert.equal(child.drillId, a.drillId);
+  assert.equal(Object.values(w.pages).some((page) => page.url === 'https://redirect.test/'), false);
+});
+
+test('deleting a drill keeps live tabs, prevents recapture, and undo rebinds them', async () => {
+  const h = await setup([{ id: 1, url: 'https://a.test/' }]); const page = Object.values((await h.state()).pages)[0];
+  await h.request({ type: 'drill:delete', id: page.drillId }); h.chrome.tabs.onActivated.emit({ tabId: 1 });
+  assert.equal(Object.keys((await h.state()).pages).length, 0); assert.equal(h.tabs.size, 1);
+  await h.request({ type: 'workspace:undo' }); const restored = await h.state(); assert.equal(restored.pages[page.id].status, 'open'); assert.ok(restored.drills[page.drillId]);
 });

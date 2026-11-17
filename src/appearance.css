@@ -157,3 +157,32 @@
   .appearance-row { flex-wrap: wrap; gap: 8px; }.appearance-row select { max-width: 100%; width: 100%; }
   .appearance-footer { bottom: -18px; flex-wrap: wrap; }
 }
+
+/* Question-led explorations */
+.drill-navigation { margin: 0 0 24px; }
+.drill-filters { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+.drill-filters select, .drill-navigation > input, .drill-actions select { min-width: 0; max-width: 100%; color: var(--secondary); background: var(--input); border: 1px solid var(--border); border-radius: 5px; padding: 6px; font-size: calc(11px * var(--font-scale)); }
+.drill-filters select { flex: 1; }
+.drill-filters button, .drill-more { background: none; border: 0; color: var(--accent); cursor: pointer; font-size: calc(11px * var(--font-scale)); }
+.drill-navigation > input { width: 100%; margin-bottom: 7px; }
+.drill-list { max-height: 280px; overflow: auto; display: grid; gap: 4px; }
+.drill-list > button { display: flex; gap: 8px; align-items: flex-start; width: 100%; padding: 10px 8px; color: var(--secondary); background: transparent; border: 1px solid transparent; border-radius: 7px; text-align: left; font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.drill-list > button.active { background: var(--accent-soft); border-color: var(--border); color: var(--text); }
+.drill-list > button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drill-list small { display: block; margin-top: 5px; color: var(--muted); font-size: calc(10px * var(--font-scale)); }
+.drill-dot { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; margin-top: 6px; background: var(--muted); }
+.drill-dot.active { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.drill-dot.archived { border-radius: 1px; }
+:root .main-space.has-drill { grid-template-rows: minmax(88px, auto) minmax(43px, auto) auto minmax(0,1fr); }
+.drill-focus { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 17px 27px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.drill-focus > div:first-child { flex: 1; min-width: 0; }
+.drill-focus h2 { margin: 8px 0 0; color: var(--text); font-size: calc(16px * var(--font-scale)); font-weight: 500; overflow-wrap: anywhere; }
+.drill-focus p { white-space: pre-wrap; color: var(--muted); font-size: calc(11px * var(--font-scale)); line-height: 1.7; margin: 8px 0 0; max-height: 120px; overflow: auto; }
+.drill-focus details { color: var(--secondary); font-size: calc(11px * var(--font-scale)); margin-top: 10px; }
+.drill-focus summary { cursor: pointer; }
+.drill-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; max-width: 360px; }
+.drill-actions button { padding: 6px 9px; border: 1px solid var(--border); border-radius: 5px; color: var(--secondary); background: var(--surface); font-size: calc(11px * var(--font-scale)); cursor: pointer; }
+.drill-actions select { max-width: 180px; }
+:root .research-app .page-card.is-closed { filter: saturate(.2); opacity: .72; }
+:root .research-app .page-card.is-closed:hover, :root .research-app .page-card.is-closed.is-selected { opacity: 1; filter: none; }
+@media (max-width: 1000px) { .drill-focus { flex-direction: column; gap: 10px; padding: 12px 18px; }.drill-actions { max-width: none; justify-content: flex-start; }.drill-list { max-height: 210px; } }

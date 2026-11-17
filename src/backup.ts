@@ -1,4 +1,5 @@
 import { emptyWorkspace, type CanvasGroup, type CanvasRelation, type PageNode, type Workspace } from './types';
+import { ensureDrills } from './drills';
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid backup: expected an object.');
@@ -12,15 +13,22 @@ export const isWebUrl = (url: string): boolean => { try { return ['http:', 'http
 
 export function parseBackup(data: unknown): Workspace {
   const raw = record(data);
-  if (raw.version !== 2 && raw.version !== 3 && raw.version !== 4) throw new Error('Unsupported backup version. Choose a Spatial Canvas JSON backup.');
+  if (![2, 3, 4, 5].includes(Number(raw.version))) throw new Error('Unsupported backup version. Choose a Spatial Canvas JSON backup.');
   const result = emptyWorkspace();
+  for (const [key, value] of Object.entries(record(raw.drills ?? {}))) {
+    if (['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error('Invalid backup: reserved drill ID.');
+    const drill = record(value);
+    result.drills[key] = { id: key, question: string(drill.question).slice(0, 300), summary: string(drill.summary).slice(0, 20000), archived: !!drill.archived,
+      createdAt: number(drill.createdAt, Date.now()), updatedAt: number(drill.updatedAt, Date.now()) };
+  }
   for (const [key, value] of Object.entries(record(raw.pages))) {
     if (['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error('Invalid backup: reserved page ID.');
     const page = record(value);
     if (!isWebUrl(string(page.url))) throw new Error('Invalid backup: pages must use HTTP or HTTPS URLs.');
     const parsed: PageNode = { id: key, kind: 'page', url: string(page.url), title: string(page.title, 'Untitled page'),
       position: point(page.position), manuallyPositioned: !!page.manuallyPositioned, saved: !!page.saved, status: 'closed',
-      saveSource: page.saveSource === 'manual' ? 'manual' : page.saveSource === 'legacy' || raw.version !== 4 ? 'legacy' : undefined,
+      saveSource: page.saveSource === 'manual' ? 'manual' : page.saveSource === 'legacy' || Number(raw.version) < 4 ? 'legacy' : undefined,
+      drillId: Object.hasOwn(result.drills, string(page.drillId)) ? string(page.drillId) : undefined,
       openerNodeId: string(page.openerNodeId) || undefined, note: string(page.note), tags: strings(page.tags),
       createdAt: number(page.createdAt, Date.now()), updatedAt: number(page.updatedAt, Date.now()) };
     Object.defineProperty(result.pages, key, { value: parsed, enumerable: true, writable: true, configurable: true });
@@ -42,16 +50,17 @@ export function parseBackup(data: unknown): Workspace {
   }
   for (const [key, value] of Object.entries(record(raw.sessions ?? {}))) {
     const session = record(value);
-    const parsed = parseBackup({ version: raw.version, pages: session.pages, groups: session.groups, relations: session.relations });
+    const parsed = parseBackup({ version: raw.version, pages: session.pages, groups: session.groups, relations: session.relations, drills: session.drills });
     Object.defineProperty(result.sessions, key, { value: { id: key, title: string(session.title, 'Research session'),
-      createdAt: number(session.createdAt, Date.now()), pages: parsed.pages, groups: parsed.groups, relations: parsed.relations }, enumerable: true, writable: true, configurable: true });
+      createdAt: number(session.createdAt, Date.now()), pages: parsed.pages, groups: parsed.groups, relations: parsed.relations, drills: parsed.drills }, enumerable: true, writable: true, configurable: true });
   }
+  ensureDrills(result);
   return result;
 }
 
 export function exportBackup(workspace: Workspace): string {
   const portablePages = (pages: Record<string, PageNode>) => Object.fromEntries(Object.entries(pages)
-    .map(([id, page]) => [id, { ...page, tabId: undefined, windowId: undefined, status: 'closed' }]));
-  return JSON.stringify({ ...workspace, undo: [], excludedTabs: {}, pages: portablePages(workspace.pages),
+    .map(([id, page]) => [id, { ...page, tabId: undefined, windowId: undefined, documentId: undefined, status: 'closed' }]));
+  return JSON.stringify({ ...workspace, undo: [], excludedTabs: {}, tabTrails: {}, pendingDrillId: undefined, pages: portablePages(workspace.pages),
     sessions: Object.fromEntries(Object.entries(workspace.sessions).map(([id, session]) => [id, { ...session, pages: portablePages(session.pages) }])) }, null, 2);
 }

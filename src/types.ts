@@ -10,6 +10,8 @@ export type PageNode = {
   manuallyPositioned: boolean;
   saved: boolean;
   saveSource?: 'manual' | 'legacy';
+  drillId?: string;
+  documentId?: string;
   tabId?: number;
   windowId?: number;
   status: 'open' | 'closed';
@@ -48,10 +50,17 @@ export type RemovalBatch = {
   relations: Record<string, CanvasRelation>;
   children: Record<string, string>;
   sessions?: Record<string, ResearchSession>;
+  drills?: Record<string, Drill>;
 };
 
+export type Drill = { id: string; question: string; summary: string; archived: boolean; createdAt: number; updatedAt: number };
+export type TabTrail = { ids: string[]; cursor: number; resume?: boolean; openerSourceId?: string };
+
 export type Workspace = {
-  version: 4;
+  version: 5;
+  drills: Record<string, Drill>;
+  tabTrails: Record<string, TabTrail>;
+  pendingDrillId?: string;
   revision?: number;
   pages: Record<string, PageNode>;
   groups: Record<string, CanvasGroup>;
@@ -93,6 +102,7 @@ export type ResearchSession = {
   pages: Record<string, PageNode>;
   groups: Record<string, CanvasGroup>;
   relations: Record<string, CanvasRelation>;
+  drills?: Record<string, Drill>;
 };
 
 export type EntityPatch = {
@@ -113,6 +123,12 @@ export type AlignMode =
 
 export type RuntimeRequest =
   | { type: 'workspace:get' }
+  | { type: 'drill:create'; question: string; summary?: string }
+  | { type: 'drill:activate'; id: string }
+  | { type: 'drill:delete'; id: string }
+  | { type: 'drill:update'; id: string; question?: string; summary?: string; archived?: boolean }
+  | { type: 'drill:split'; pageId: string; question: string }
+  | { type: 'drill:merge'; sourceId: string; targetId: string }
   | { type: 'pages:move'; positions: Record<string, Point> }
   | { type: 'pages:align'; ids: string[]; mode: AlignMode }
   | { type: 'group:create'; memberIds: string[] }
@@ -137,13 +153,15 @@ export type RuntimeRequest =
   | { type: 'page:reopen'; id: string };
 
 export type RuntimeResponse =
-  | { ok: true; workspace?: Workspace; cleanupProtocol?: number; cleanupReceipt?: { revision: number; pageIds: string[]; groupIds: string[]; sessionIds: string[] }; tabId?: number; removedCount?: number; failedCount?: number; removedGroupCount?: number; removedSessionCount?: number }
+  | { ok: true; workspace?: Workspace; drillId?: string; cleanupProtocol?: number; cleanupReceipt?: { revision: number; pageIds: string[]; groupIds: string[]; sessionIds: string[] }; tabId?: number; removedCount?: number; failedCount?: number; removedGroupCount?: number; removedSessionCount?: number }
   | { ok: false; error: string };
 
 export const STORAGE_KEY = 'spatialCanvasWorkspace';
 
 export const emptyWorkspace = (): Workspace => ({
-  version: 4,
+  version: 5,
+  drills: {},
+  tabTrails: {},
   pages: {},
   groups: {},
   relations: {},

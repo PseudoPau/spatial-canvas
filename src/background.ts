@@ -1,8 +1,9 @@
 import { STORAGE_KEY, type PageNode, type RuntimeRequest, type RuntimeResponse, type Workspace } from './types';
-import { closePages, migrateWorkspace, retentionReasons } from './lifecycle';
+import { closePages, migrateWorkspace } from './lifecycle';
 import { initialPosition, mutateWorkspace } from './workspace';
 import { isWebUrl } from './backup';
 import { applyCleanup, planCleanup } from './cleanup';
+import { captureTab, recordNavigation } from './navigation';
 import { CLEANUP_PROTOCOL } from './cleanupClient';
 
 const CANVAS_URL = chrome.runtime.getURL('index.html');
@@ -25,38 +26,7 @@ const trackable = (tab: chrome.tabs.Tab) => tab.id !== undefined && !tab.incogni
 const sameDocument = (a: string, b: string) => a.split('#')[0] === b.split('#')[0];
 
 function linkTab(workspace: Workspace, tab: chrome.tabs.Tab): void {
-  if (tab.id === undefined) return;
-  const excludedUrl = workspace.excludedTabs[String(tab.id)];
-  if (excludedUrl) {
-    if (sameDocument(excludedUrl, tab.url || tab.pendingUrl || '')) return;
-    delete workspace.excludedTabs[String(tab.id)];
-  }
-  let existing = findByTab(workspace, tab.id);
-  if (!trackable(tab)) {
-    if (existing) closePages(workspace, [existing.id]);
-    return;
-  }
-  const url = tab.url || tab.pendingUrl!;
-  let openerNodeId = tab.openerTabId === undefined ? undefined : findByTab(workspace, tab.openerTabId)?.id;
-  // A saved source must not silently turn into a different document on navigation.
-  if (existing && !sameDocument(existing.url, url) && retentionReasons(workspace, existing).length) {
-    openerNodeId = existing.id;
-    closePages(workspace, [existing.id]);
-    existing = undefined;
-  }
-  const now = Date.now();
-  if (!existing) {
-    existing = Object.values(workspace.pages).find((page) => page.status === 'closed' && page.url === url);
-  }
-  if (!existing) {
-    const id = `page_${crypto.randomUUID()}`;
-    existing = { id, kind: 'page', url, title: tab.title || 'Untitled page', position: initialPosition(workspace, openerNodeId),
-      manuallyPositioned: false, saved: false, status: 'open', openerNodeId, note: '', tags: [], createdAt: now, updatedAt: now };
-    workspace.pages[id] = existing;
-  }
-  Object.assign(existing, { url, title: tab.title || existing.title, favIconUrl: tab.favIconUrl || existing.favIconUrl,
-    tabId: tab.id, windowId: tab.windowId, status: 'open' });
-  if (tab.active) existing.lastActiveAt = now;
+  captureTab(workspace, tab, !chrome.webNavigation);
 }
 
 async function refreshTab(tabId: number): Promise<void> {
@@ -65,6 +35,7 @@ async function refreshTab(tabId: number): Promise<void> {
     const tab = await chrome.tabs.get(tabId).catch(() => undefined);
     if (!tab) return;
     const workspace = await loadWorkspace();
+    if (chrome.webNavigation && !findByTab(workspace, tabId)) return;
     linkTab(workspace, tab);
     await saveWorkspace(workspace);
   });
@@ -74,6 +45,7 @@ async function reconcileTabs(resetBindings = false): Promise<void> {
   await serial(async () => {
     const tabs = await chrome.tabs.query({});
     const workspace = await loadWorkspace();
+    if (resetBindings) workspace.tabTrails = {};
     const liveIds = new Set(tabs.filter(trackable).map((tab) => tab.id));
     for (const id of Object.keys(workspace.excludedTabs)) {
       if (resetBindings || !liveIds.has(Number(id))) delete workspace.excludedTabs[id];
@@ -89,24 +61,28 @@ async function reconcileTabs(resetBindings = false): Promise<void> {
       }
     }
     // Relink restored URLs before collecting temporary records.
-    for (const tab of [...tabs].sort((a, b) => (a.openerTabId === undefined ? 0 : 1) - (b.openerTabId === undefined ? 0 : 1))) linkTab(workspace, tab);
+    for (const tab of [...tabs].sort((a, b) => (a.openerTabId === undefined ? 0 : 1) - (b.openerTabId === undefined ? 0 : 1))) captureTab(workspace, tab, !chrome.webNavigation, true);
     closePages(workspace, formerlyOpen.filter((id) => workspace.pages[id]?.status === 'closed'));
     await saveWorkspace(workspace);
   });
 }
 
 async function focusOrReopen(workspace: Workspace, page: PageNode): Promise<number> {
+  const drill = page.drillId && workspace.drills[page.drillId];
+  if (drill) { drill.archived = false; drill.updatedAt = Date.now(); }
   if (page.tabId !== undefined) {
     const live = await chrome.tabs.get(page.tabId).catch(() => undefined);
     if (live && sameDocument(live.url ?? '', page.url)) {
       await chrome.tabs.update(page.tabId, { active: true });
       if (live.windowId !== undefined) await chrome.windows.update(live.windowId, { focused: true });
+      await saveWorkspace(workspace);
       return page.tabId;
     }
   }
   if (!isWebUrl(page.url)) throw new Error('Only HTTP and HTTPS pages can be opened.');
   const created = await chrome.tabs.create({ url: page.url, active: true });
   if (created.id === undefined) throw new Error('The browser did not return a tab ID.');
+  workspace.tabTrails[String(created.id)] = { ids: [page.id], cursor: 0, resume: true };
   Object.assign(page, { tabId: created.id, windowId: created.windowId, status: 'open', lastActiveAt: Date.now() });
   await saveWorkspace(workspace);
   return created.id;
@@ -115,6 +91,12 @@ async function focusOrReopen(workspace: Workspace, page: PageNode): Promise<numb
 async function handleRequest(request: RuntimeRequest): Promise<RuntimeResponse> {
   return serial(async () => {
     const workspace = await loadWorkspace();
+    if (request.type === 'drill:delete') {
+      for (const page of Object.values(workspace.pages).filter((page) => page.drillId === request.id && page.tabId !== undefined)) {
+        const tab = await chrome.tabs.get(page.tabId!).catch(() => undefined);
+        if (tab && sameDocument(tab.url ?? '', page.url)) workspace.excludedTabs[String(page.tabId)] = page.url;
+      }
+    }
     if (request.type === 'workspace:cleanup') {
       const previous = { pages: Object.keys(workspace.pages), groups: Object.keys(workspace.groups), sessions: Object.keys(workspace.sessions) };
       const plan = planCleanup(workspace, request.options);
@@ -187,8 +169,32 @@ async function handleRequest(request: RuntimeRequest): Promise<RuntimeResponse> 
   });
 }
 
+if (chrome.webNavigation) {
+  const committed = (details: chrome.webNavigation.WebNavigationTransitionCallbackDetails) => {
+    if (details.frameId !== 0 || details.documentLifecycle && details.documentLifecycle !== 'active') return;
+    void serial(async () => {
+      const tab = await chrome.tabs.get(details.tabId).catch(() => undefined);
+      if (!tab || tab.incognito) return;
+      const workspace = await loadWorkspace();
+      recordNavigation(workspace, tab, details);
+      await saveWorkspace(workspace);
+    }).catch((error) => console.error('Spatial Canvas navigation:', error));
+  };
+  chrome.webNavigation.onCommitted.addListener(committed);
+  chrome.webNavigation.onHistoryStateUpdated.addListener(committed);
+}
+
 const report = (error: unknown) => console.error('Spatial Canvas:', error);
-chrome.tabs.onCreated.addListener((tab) => { if (tab.id !== undefined) void refreshTab(tab.id).catch(report); });
+chrome.tabs.onCreated.addListener((tab) => {
+  if (tab.id === undefined || tab.incognito) return;
+  if (!chrome.webNavigation) { void refreshTab(tab.id).catch(report); return; }
+  void serial(async () => {
+    const workspace = await loadWorkspace();
+    const source = tab.openerTabId === undefined ? undefined : findByTab(workspace, tab.openerTabId);
+    workspace.tabTrails[String(tab.id)] ??= { ids: [], cursor: -1, openerSourceId: source?.id };
+    await saveWorkspace(workspace);
+  }).catch(report);
+});
 chrome.tabs.onUpdated.addListener((tabId) => void refreshTab(tabId).catch(report));
 chrome.tabs.onActivated.addListener(({ tabId }) => void refreshTab(tabId).catch(report));
 chrome.tabs.onRemoved.addListener((tabId) => {
@@ -196,8 +202,10 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     const workspace = await loadWorkspace();
     const page = findByTab(workspace, tabId);
     const excluded = workspace.excludedTabs[String(tabId)];
+    const trail = workspace.tabTrails[String(tabId)];
     delete workspace.excludedTabs[String(tabId)];
-    if (!page) { if (excluded) await saveWorkspace(workspace); return; }
+    delete workspace.tabTrails[String(tabId)];
+    if (!page) { if (excluded || trail) await saveWorkspace(workspace); return; }
     closePages(workspace, [page.id]);
     await saveWorkspace(workspace);
   }).catch(report);
@@ -208,6 +216,10 @@ chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
     if (workspace.excludedTabs[String(removedTabId)]) {
       workspace.excludedTabs[String(addedTabId)] = workspace.excludedTabs[String(removedTabId)];
       delete workspace.excludedTabs[String(removedTabId)];
+    }
+    if (workspace.tabTrails[String(removedTabId)]) {
+      workspace.tabTrails[String(addedTabId)] = workspace.tabTrails[String(removedTabId)];
+      delete workspace.tabTrails[String(removedTabId)];
     }
     const page = findByTab(workspace, removedTabId);
     if (page) page.tabId = addedTabId;
