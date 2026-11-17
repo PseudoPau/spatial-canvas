@@ -207,6 +207,18 @@
 .cleanup-protected summary { cursor: pointer; color: var(--text); font-weight: 600; }
 .cleanup-protected p { display: flex; justify-content: space-between; gap: 12px; margin: 8px 0 0; font-size: 12px; }
 .cleanup-protected small { color: var(--secondary); }
+
+/* Quiet interface: keep the canvas readable without dashboard decoration. */
+:root { --shadow: 0 2px 8px #203a2a12; }
+:root .eyebrow { letter-spacing: .04em; text-transform: none; font-weight: 500; }
+:root .dialog { border-radius: 9px; box-shadow: 0 16px 48px #203a2a22; }
+:root .modal-backdrop { backdrop-filter: none; }
+:root .topic-frame { border-radius: 10px; box-shadow: none; background: color-mix(in srgb, var(--surface) 94%, var(--accent-soft)); }
+:root .topic-frame > .topic-drag-handle { border-radius: 10px 10px 0 0; background: var(--surface); }
+:root .topic-actions button, :root .topic-assign { border: 0; background: transparent; padding-inline: 5px; }
+:root .topic-lane { border-radius: 6px; background: color-mix(in srgb, var(--surface) 72%, transparent); }
+:root .research-app .page-card { border-radius: 7px; box-shadow: var(--shadow); }
+:root .preview-badge { border-radius: 4px; }
 .research-panel { width: min(880px, calc(100vw - 32px)); }
 .research-pipeline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 20px 0; color: var(--secondary); font-size: calc(12px * var(--font-scale)); }
 .research-pipeline span { padding: 8px 10px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }

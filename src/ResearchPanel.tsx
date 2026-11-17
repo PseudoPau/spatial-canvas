@@ -18,7 +18,7 @@ export default function ResearchPanel({ tracks, workspace, onClose, onSelect, on
     else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0]?.focus(); }
   }}>
     <button className="dialog-close" aria-label="关闭研究脉络" disabled={busy} onClick={onClose}>×</button>
-    <span className="eyebrow">RESEARCH WORKFLOW</span><h2 id="research-panel-title">研究脉络与下一步</h2>
+    <span className="eyebrow">研究结构</span><h2 id="research-panel-title">研究脉络与下一步</h2>
     <p>从问题出发，沿分支找证据，再比较并形成结论。以下建议依据本机的问题、标签、笔记和浏览路径，不会自动判定研究完成。</p>
     <div className="research-pipeline" aria-label="研究流程"><span>提出问题</span><b>→</b><span>并行探索</span><b>→</b><span>记录证据</span><b>→</b><span>比较与结论</span><b>→</b><span>复盘 / 归档</span></div>
     <div className="research-layout"><div><strong>全画布按主题聚簇</strong><p>相同分组名或标签放在一起；其余按起始问题分开。每个问题保留独立路径，不改变清理保护。</p></div><label><input type="checkbox" checked={includeManual} onChange={(event) => setIncludeManual(event.target.checked)} />包括手动摆放的节点</label><button className="primary" disabled={busy || !Object.keys(workspace.pages).length} onClick={() => { setBusy(true); void onOrganize(includeManual).finally(() => setBusy(false)); }}>{busy ? '正在整理…' : '应用主题布局'}</button></div>
