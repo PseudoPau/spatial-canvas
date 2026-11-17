@@ -19,10 +19,11 @@ import AppearanceDialog from './AppearanceDialog';
 import DrillNavigation, { drillStateLabel } from './DrillNavigation';
 import DrillDialog from './DrillDialog';
 import { drillTitle, drillState } from './drills';
-import { cardSize, resolvePositions, topicLayout, type CardSizes } from './layout';
+import { layoutRegions, resolveHierarchy, topicLayout, type CardSizes } from './layout';
 import { researchTracks } from './research';
 import ResearchPanel from './ResearchPanel';
 import TopicFrame, { type TopicFrameData } from './TopicFrame';
+import TopicDialog from './TopicDialog';
 
 type FlowNode = Node<PageCardData | GroupCardData | TopicFrameData>;
 type Filter = 'all' | 'open' | 'saved' | 'starred' | 'closed' | `group:${string}`;
@@ -40,6 +41,8 @@ function CanvasApp() {
   const [sizeRevision, setSizeRevision] = useState(0);
   const cardSizes = useRef<CardSizes>({});
   const layoutSaving = useRef(false);
+  const [topicEditor, setTopicEditor] = useState<{ key?: string; drillId?: string; title: string }>();
+  const topicDrag = useRef<{ key: string; start: { x: number; y: number }; positions: Record<string, { x: number; y: number }> } | undefined>(undefined);
   const [selectedDrillId, setSelectedDrillId] = useState<string>();
   const [drillEditor, setDrillEditor] = useState<'new' | 'edit' | 'split' | 'delete'>();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
@@ -178,11 +181,20 @@ function CanvasApp() {
   };
   const selectedPageIds = selection.filter((id) => !!workspace?.pages[id] && visibleIds.has(id));
   const selectedGroupIds = selection.filter((id) => !!workspace?.groups[id]);
+  const selectDrill = useCallback((id?: string) => { setSelectedDrillId(id); setFilter('all'); setQuery(''); setInspectorDismissed(true); setSelection([]); }, []);
+  const topicOperation = useCallback(async (request: RuntimeRequest) => {
+    const response = await send(request);
+    if (!response.ok) { flash(response.error); return response; }
+    const latest = await send({ type: 'workspace:get' });
+    if (latest.ok && latest.workspace) installWorkspace(migrateWorkspace(latest.workspace));
+    if (request.type !== 'topic:move') setLayoutEpoch((value) => value + 1);
+    return response;
+  }, [send, installWorkspace, flash]);
   const tracks = useMemo(() => workspace ? researchTracks(workspace) : [], [workspace]);
-  const displayPositions = useMemo(() => workspace && !workspace.layoutVersion ? topicLayout(workspace, cardSizes.current) : resolvePositions(Object.values(workspace?.pages ?? {}), cardSizes.current), [workspace, sizeRevision]);
+  const displayPositions = useMemo(() => !workspace ? {} : workspace.layoutVersion !== 2 ? topicLayout(workspace, cardSizes.current, true) : resolveHierarchy(workspace, cardSizes.current), [workspace, sizeRevision]);
   useEffect(() => {
     if (!workspace || dragging.current || layoutSaving.current) return;
-    if (workspace.layoutVersion && !Object.values(workspace.pages).some((page) => page.position.x !== displayPositions[page.id]?.x || page.position.y !== displayPositions[page.id]?.y)) return;
+    if (workspace.layoutVersion === 2 && !Object.values(workspace.pages).some((page) => page.position.x !== displayPositions[page.id]?.x || page.position.y !== displayPositions[page.id]?.y)) return;
     layoutSaving.current = true;
     void send({ type: 'workspace:resolve-layout', sizes: { ...cardSizes.current } }).then((response) => { if (!response.ok) flash(response.error); else setSizeRevision((value) => value + 1); }).finally(() => { layoutSaving.current = false; });
   }, [workspace, displayPositions, send, flash]);
@@ -191,7 +203,7 @@ function CanvasApp() {
     if (!workspace) return;
     if (dragging.current) {
       // Storage deletions must disappear even if a drag was interrupted.
-      setNodes((current) => current.filter((node) => workspace.pages[node.id] || workspace.groups[node.id]));
+      setNodes((current) => current.filter((node) => node.type === 'topic' || workspace.pages[node.id] || workspace.groups[node.id]));
       return;
     }
     setNodes((previous) => {
@@ -199,7 +211,7 @@ function CanvasApp() {
       const previousById = new Map(previous.map((node) => [node.id, node]));
       const groups: FlowNode[] = Object.values(workspace.groups).map((group) => ({
         id: group.id, type: 'group', position: group.position, data: { ...group, onUngroup: ungroup },
-        hidden: !group.memberIds.some((id) => visibleIds.has(id)), selected: selected.has(group.id) && group.memberIds.some((id) => visibleIds.has(id)),
+        hidden: !group.memberIds.some((id) => visibleIds.has(id)) || (!selectedDrillId && !filter.startsWith('group:')), selected: selected.has(group.id) && group.memberIds.some((id) => visibleIds.has(id)),
         className: 'flow-group-node', style: { width: group.width, height: group.height, zIndex: -2 },
       }));
       const pages: FlowNode[] = Object.values(workspace.pages).map((page) => ({
@@ -208,27 +220,23 @@ function CanvasApp() {
           onClose: closePage, onSave: savePage, retained: !!retention.get(page.id)?.length, researched: researched.has(page.id), retentionLabel: explainRetention(retention.get(page.id) ?? []) },
         style: { width: 250, zIndex: 2 },
       }));
-      const topics = new Map<string, { title: string; ids: string[]; questions: number }>();
-      for (const track of tracks) {
-        const ids = track.pages.filter((page) => visibleIds.has(page.id)).map((page) => page.id);
-        if (!ids.length) continue;
-        const topic = topics.get(track.topicKey) ?? { title: track.topic, ids: [], questions: 0 };
-        topic.ids.push(...ids); topic.questions++; topics.set(track.topicKey, topic);
-      }
-      const frames: FlowNode[] = [...topics].map(([key, topic]) => {
-        const left = Math.min(...topic.ids.map((id) => displayPositions[id].x)) - 38;
-        const top = Math.min(...topic.ids.map((id) => displayPositions[id].y)) - 90;
-        const right = Math.max(...topic.ids.map((id) => displayPositions[id].x + cardSize(id, cardSizes.current).width)) + 38;
-        const bottom = Math.max(...topic.ids.map((id) => displayPositions[id].y + cardSize(id, cardSizes.current).height)) + 38;
-        return { id: `topic-frame:${key}`, type: 'topic', position: { x: left, y: top }, data: { title: topic.title, subtitle: `${topic.questions} 个问题 · ${topic.ids.length} 个步骤` }, draggable: false, selectable: false, focusable: false, connectable: false, style: { width: right - left, height: bottom - top, zIndex: -4, pointerEvents: 'none' as const } };
-      });
+      const frames: FlowNode[] = layoutRegions(workspace, displayPositions, cardSizes.current, visibleIds).map((region) => ({
+        id: region.id, type: 'topic', position: { x: region.x, y: region.y },
+        data: { ...region, memberIds: tracks.filter((track) => track.topicKey === region.key).flatMap((track) => track.pages.map((page) => page.id)),
+          onRename: (key: string, title: string) => setTopicEditor({ key, title }),
+          onAssign: (drillId: string, title: string) => setTopicEditor({ drillId, title }), onOpen: selectDrill,
+          onArrange: (key: string) => { void topicOperation({ type: 'topic:organize', key, sizes: { ...cardSizes.current } }); },
+          onNudge: (key: string, delta: { x: number; y: number }) => { void topicOperation({ type: 'topic:move', key, delta, sizes: { ...cardSizes.current } }); },
+        }, draggable: true, dragHandle: '.topic-drag-handle', selectable: false, focusable: false, connectable: false,
+        style: { width: region.width, height: region.height, zIndex: -4, pointerEvents: 'none' as const },
+      }));
       return [...frames, ...groups, ...pages];
     });
     setSelection((current) => current.filter((id) => visibleIds.has(id) || workspace.groups[id]?.memberIds.some((member) => visibleIds.has(member))));
     if (selectedRelationId && !workspace.relations[selectedRelationId]) setSelectedRelationId(undefined);
     if (relationSourceId && !visibleIds.has(relationSourceId)) setRelationSourceId(undefined);
     if (filter.startsWith('group:') && !workspace.groups[filter.slice(6)]) setFilter('all');
-  }, [workspace, visibleIds, relationMode, relationSourceId, openPage, deletePage, closePage, savePage, ungroup, retention, researched, selectedRelationId, filter, displayPositions, tracks]);
+  }, [workspace, visibleIds, relationMode, relationSourceId, openPage, deletePage, closePage, savePage, ungroup, retention, researched, selectedRelationId, filter, displayPositions, tracks, selectedDrillId, selectDrill, topicOperation]);
 
   const edges = useMemo((): Edge[] => {
     if (!workspace) return [];
@@ -259,11 +267,12 @@ function CanvasApp() {
     let second = 0;
     const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => {
       fittedView.current = viewKey;
-      void flow.fitView({ nodes: [...visibleIds].map((id) => ({ id })), padding: 0.3, maxZoom: 1, duration: motionDuration });
+      const frames = flow.getNodes().filter((node) => node.type === 'topic');
+      void flow.fitView({ nodes: frames.length ? frames : [...visibleIds].map((id) => ({ id })), padding: 0.18, maxZoom: 1, duration: motionDuration });
     }); });
     return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
   }, [flow, viewKey, visibleIds, motionDuration]);
-  const fit = useCallback((ids?: string[]) => { void flow.fitView({ nodes: (ids ?? [...visibleIds]).map((id) => ({ id })), padding: 0.3, maxZoom: 1, duration: motionDuration }); }, [flow, visibleIds, motionDuration]);
+  const fit = useCallback((ids?: string[]) => { const frames = flow.getNodes().filter((node) => node.type === 'topic'); void flow.fitView({ nodes: ids?.length ? ids.map((id) => ({ id })) : frames.length ? frames : [...visibleIds].map((id) => ({ id })), padding: 0.18, maxZoom: 1, duration: motionDuration }); }, [flow, visibleIds, motionDuration]);
   const focusCard = (id: string) => {
     setSelection([id]); setInspectorDismissed(false); setSelectedRelationId(undefined);
     setNodes((current) => current.map((node) => ({ ...node, selected: node.id === id })));
@@ -289,7 +298,7 @@ function CanvasApp() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (appearanceOpen || drillEditor || researchOpen) return;
+      if (appearanceOpen || drillEditor || researchOpen || topicEditor) return;
       const target = event.target as HTMLElement;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); searchRef.current?.focus(); return; }
       if (target.closest('input, textarea, select, [contenteditable="true"]') || helpOpen || sessionFormOpen || cleanupPreset) return;
@@ -310,7 +319,7 @@ function CanvasApp() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [act, undo, visibleIds, selectedPageIds, selectedGroupIds, selectedRelationId, createGroup, deletePages, ungroup, fit, helpOpen, sessionFormOpen, cleanupPreset, appearanceOpen, drillEditor, researchOpen]);
+  }, [act, undo, visibleIds, selectedPageIds, selectedGroupIds, selectedRelationId, createGroup, deletePages, ungroup, fit, helpOpen, sessionFormOpen, cleanupPreset, appearanceOpen, drillEditor, researchOpen, topicEditor]);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(undefined);
@@ -347,7 +356,6 @@ function CanvasApp() {
   const activeTitle = filter.startsWith('group:') ? workspace.groups[filter.slice(6)]?.title : ({ all: '探索画布', open: '正在浏览', saved: '研究资料', starred: '主动星标', closed: '已收起的网页' } as Record<string, string>)[filter];
   const menuPage = menu && workspace.pages[menu.id];
   const selectedDrill = selectedDrillId ? workspace.drills[selectedDrillId] : undefined;
-  const selectDrill = (id?: string) => { setSelectedDrillId(id); setFilter('all'); setQuery(''); setInspectorDismissed(true); setSelection([]); };
 
   return <main className="research-app">
     <aside className="navigation" aria-label="研究导航">
@@ -410,8 +418,28 @@ function CanvasApp() {
           onEdgeClick={(_event, edge) => { if (edge.data?.kind === 'manual') { setSelectedRelationId(edge.id); setInspectorDismissed(true); } }}
           onPaneClick={() => { setMenu(undefined); setSelectedRelationId(undefined); setInspectorDismissed(true); }}
           onConnect={(connection) => { if (connection.source && connection.target) void act({ type: 'relation:create', sourceId: connection.source, targetId: connection.target }, '已建立关联。'); }}
-          onNodeDragStart={() => { dragging.current = true; }}
+          onNodeDragStart={(_event, node) => {
+            dragging.current = true;
+            if (node.type === 'topic') {
+              const data = node.data as TopicFrameData, members = new Set(data.memberIds);
+              const moving = flow.getNodes().filter((item) => members.has(item.id) || workspace.groups[item.id]?.memberIds.every((id) => members.has(id)));
+              topicDrag.current = { key: data.key, start: { ...node.position }, positions: Object.fromEntries(moving.map((item) => [item.id, { ...item.position }])) };
+              setSelection([]); setNodes((current) => current.map((item) => ({ ...item, selected: false })));
+            }
+          }}
+          onNodeDrag={(_event, node) => {
+            const drag = topicDrag.current;
+            if (node.type !== 'topic' || !drag) return;
+            const delta = { x: node.position.x - drag.start.x, y: node.position.y - drag.start.y };
+            setNodes((current) => current.map((item) => drag.positions[item.id] ? { ...item, position: { x: drag.positions[item.id].x + delta.x, y: drag.positions[item.id].y + delta.y } } : item));
+          }}
           onNodeDragStop={(_event, node, moved) => {
+            const drag = topicDrag.current;
+            if (node.type === 'topic' && drag) {
+              topicDrag.current = undefined;
+              void topicOperation({ type: 'topic:move', key: drag.key, delta: { x: node.position.x - drag.start.x, y: node.position.y - drag.start.y }, sizes: { ...cardSizes.current } }).finally(() => { dragging.current = false; setSizeRevision((value) => value + 1); });
+              return;
+            }
             dragging.current = false;
             if (node.type === 'group') {
               const original = workspace.groups[node.id];
@@ -462,6 +490,7 @@ function CanvasApp() {
       return response;
     }} />}
     {researchOpen && <ResearchPanel tracks={selectedDrillId ? tracks.filter((track) => track.id === selectedDrillId) : tracks} workspace={workspace} onClose={() => setResearchOpen(false)} onSelect={selectDrill} onEdit={(id) => { selectDrill(id); setDrillEditor('edit'); }} onArchive={(id) => act({ type: 'drill:update', id, archived: true }, '已归档，问题、证据和路径仍保留。')} onOrganize={organize} />}
+    {topicEditor && <TopicDialog title={topicEditor.title} assigning={!!topicEditor.drillId} options={tracks.map((track) => track.topic)} onClose={() => setTopicEditor(undefined)} onSave={(title) => topicOperation(topicEditor.drillId ? { type: 'drill:topic', id: topicEditor.drillId, title, sizes: { ...cardSizes.current } } : { type: 'topic:rename', key: topicEditor.key!, title, sizes: { ...cardSizes.current } })} />}
     {appearanceOpen && <AppearanceDialog value={appearance} onChange={updateAppearance} onClose={() => setAppearanceOpen(false)} saveError={appearanceError} />}
     {cleanupPreset && <CleanupDialog workspace={workspace} initialPreset={cleanupPreset} viewIds={[...visibleIds]} selectionIds={selectedPageIds}
       onClose={() => setCleanupPreset(undefined)} onRun={runCleanup} onExport={download} />}

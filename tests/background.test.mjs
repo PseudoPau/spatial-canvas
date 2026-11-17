@@ -187,5 +187,5 @@ test('measured layout repair persists non-overlapping positions without changing
   const result = await h.request({ type: 'workspace:resolve-layout', sizes: Object.fromEntries(ids.map((id) => [id, { width: 250, height: 500 }])) });
   assert.equal(result.ok, true);
   const w = await h.state(); assert.ok(Math.abs(w.pages[ids[0]].position.y - w.pages[ids[1]].position.y) >= 532);
-  assert.equal(w.pages[ids[0]].note, 'Keep this evidence'); assert.equal(w.pages[ids[1]].saved, false); assert.equal(w.layoutVersion, 1);
+  assert.equal(w.pages[ids[0]].note, 'Keep this evidence'); assert.equal(w.pages[ids[1]].saved, false); assert.equal(w.layoutVersion, 2);
 });

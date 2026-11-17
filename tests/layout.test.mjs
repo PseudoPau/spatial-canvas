@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyWorkspace } from '../.test-build/src/types.js';
 import { initialPosition, mutateWorkspace } from '../.test-build/src/workspace.js';
-import { cardSize, overlaps, resolvePositions, topicLayout } from '../.test-build/src/layout.js';
+import { cardSize, overlaps, resolvePositions, topicLayout, resolveHierarchy, layoutRegions } from '../.test-build/src/layout.js';
 import { researchTracks } from '../.test-build/src/research.js';
 import { ensureDrills } from '../.test-build/src/drills.js';
 import { isResearchPage } from '../.test-build/src/lifecycle.js';
+import { exportBackup, parseBackup } from '../.test-build/src/backup.js';
 
 const page = (id, extra = {}) => ({ id, kind: 'page', title: id, url: `https://example.com/${id}`, position: { x: 0, y: 0 }, manuallyPositioned: false, saved: false, status: 'closed', note: '', tags: [], createdAt: 1, updatedAt: 1, ...extra });
 const space = (...pages) => { const w = emptyWorkspace(); w.pages = Object.fromEntries(pages.map((p) => [p.id, p])); ensureDrills(w); return w; };
@@ -62,4 +63,59 @@ test('out-of-range imported coordinates cannot stall spatial bucket iteration', 
   const w = space(page('a', { position: { x: 1e100, y: -1e100 } }), page('b', { position: { x: Infinity, y: NaN } }));
   const positions = resolvePositions(Object.values(w.pages)); assertClear(w, positions);
   assert.ok(Math.abs(positions.a.x) < 1e9);
+});
+
+function assertRegionsClear(w, positions, sizes = {}) {
+  const regions = layoutRegions(w, positions, sizes);
+  for (let i = 0; i < regions.length; i++) for (let j = i + 1; j < regions.length; j++) assert.equal(overlaps(regions[i], regions[j], 20), false, 'topic containers overlap');
+  for (const region of regions) for (let i = 0; i < region.lanes.length; i++) for (let j = i + 1; j < region.lanes.length; j++) assert.equal(overlaps(region.lanes[i], region.lanes[j], 20), false, 'question lanes overlap');
+  assertClear(w, positions, sizes);
+}
+test('container boundaries cannot overlap even when their individual cards do not collide', () => {
+  const w = space(page('a', { position: { x: 0, y: 0 }, tags: ['one'] }), page('b', { position: { x: 1000, y: 0 }, openerNodeId: 'a' }), page('c', { position: { x: 400, y: 50 }, tags: ['two'] }));
+  const positions = resolveHierarchy(w); assertRegionsClear(w, positions);
+  const snapshot = structuredClone(w); for (const p of Object.values(snapshot.pages)) p.position = positions[p.id];
+  assert.deepEqual(resolveHierarchy(snapshot), positions);
+});
+test('moving a topic shifts all members together and pushes the other container away', () => {
+  const w = space(page('a', { tags: ['one'] }), page('b', { openerNodeId: 'a' }), page('c', { tags: ['two'] }));
+  mutateWorkspace(w, { type: 'workspace:organize', includeManual: true });
+  const first = researchTracks(w).find((t) => t.pages.some((p) => p.id === 'a'));
+  const before = structuredClone(w.pages); const regions = layoutRegions(w, Object.fromEntries(Object.values(w.pages).map((p) => [p.id,p.position])));
+  const from = regions.find((r) => r.key === first.topicKey), target = regions.find((r) => r.key !== first.topicKey);
+  const delta = { x: target.x-from.x, y: target.y-from.y };
+  mutateWorkspace(w, { type: 'topic:move', key: first.topicKey, delta });
+  for (const id of ['a','b']) assert.deepEqual(w.pages[id].position, { x: before[id].position.x+delta.x, y: before[id].position.y+delta.y });
+  for (const id of ['a','b']) assert.equal(w.pages[id].manuallyPositioned, true);
+  assertRegionsClear(w, Object.fromEntries(Object.values(w.pages).map((p) => [p.id,p.position])));
+  mutateWorkspace(w, { type: 'workspace:undo-layout' });
+  for (const id of ['a','b','c']) assert.deepEqual(w.pages[id].position, before[id].position);
+  for (const id of ['a','b']) assert.equal(w.pages[id].manuallyPositioned, false);
+});
+test('expanding measured cards also separates question lanes and outer containers', () => {
+  const w = space(page('a',{tags:['shared']}),page('b',{tags:['shared']}),page('c'));
+  mutateWorkspace(w, { type:'workspace:organize',includeManual:true });
+  const sizes = Object.fromEntries(Object.keys(w.pages).map(id=>[id,{width:250,height:800}]));
+  const positions = resolveHierarchy(w,sizes); assertRegionsClear(w,positions,sizes);
+});
+test('renaming and moving a question between topics preserve paths and cleanup eligibility', () => {
+  const w = space(page('a'), page('b',{openerNodeId:'a'}), page('c'));
+  const key = researchTracks(w).find(t=>t.pages.some(p=>p.id==='a')).topicKey;
+  mutateWorkspace(w,{type:'topic:rename',key,title:'New topic'});
+  mutateWorkspace(w,{type:'drill:topic',id:w.pages.c.drillId,title:'New topic'});
+  assert.equal(new Set(researchTracks(w).map(t=>t.topicKey)).size,1);
+  assert.equal(w.pages.b.openerNodeId,'a'); assert.equal(isResearchPage(w,w.pages.a),false);
+  assertRegionsClear(w,Object.fromEntries(Object.values(w.pages).map(p=>[p.id,p.position])));
+  const restored = parseBackup(JSON.parse(exportBackup(w)));
+  assert.equal(restored.drills[w.pages.a.drillId].topic,'New topic');
+});
+
+test('organizing one topic preserves other non-colliding topics and leaves clear lanes', () => {
+  const w = space(page('a',{tags:['one']}),page('b',{openerNodeId:'a',position:{x:1900,y:1000}}),page('c',{tags:['two'],position:{x:5000,y:0}}));
+  mutateWorkspace(w,{type:'workspace:resolve-layout'});
+  w.pages.c.position = {x:5000,y:0}; const other = {...w.pages.c.position};
+  const key=researchTracks(w).find(t=>t.pages.some(p=>p.id==='a')).topicKey;
+  mutateWorkspace(w,{type:'topic:organize',key});
+  assert.deepEqual(w.pages.c.position,other);
+  assertRegionsClear(w,Object.fromEntries(Object.values(w.pages).map(p=>[p.id,p.position])));
 });

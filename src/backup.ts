@@ -18,7 +18,7 @@ export function parseBackup(data: unknown): Workspace {
   for (const [key, value] of Object.entries(record(raw.drills ?? {}))) {
     if (['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error('Invalid backup: reserved drill ID.');
     const drill = record(value);
-    result.drills[key] = { id: key, question: string(drill.question).slice(0, 300), summary: string(drill.summary).slice(0, 20000), archived: !!drill.archived,
+    result.drills[key] = { id: key, question: string(drill.question).slice(0, 300), topic: string(drill.topic).trim().slice(0, 80) || undefined, summary: string(drill.summary).slice(0, 20000), archived: !!drill.archived,
       createdAt: number(drill.createdAt, Date.now()), updatedAt: number(drill.updatedAt, Date.now()) };
   }
   for (const [key, value] of Object.entries(record(raw.pages))) {

@@ -42,6 +42,7 @@ export function splitDrill(workspace: Workspace, pageId: string, question: strin
     }
   }
   const drill = newDrill(workspace, question);
+  drill.topic = original ? workspace.drills[original]?.topic : undefined;
   for (const id of branch) workspace.pages[id].drillId = drill.id;
   // Preserve the actual source edge; cross-drill sources remain visible in details.
   return true;

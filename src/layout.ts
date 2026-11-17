@@ -4,8 +4,10 @@ import { researchTracks } from './research';
 export type CardSize = { width: number; height: number };
 export type CardSizes = Record<string, CardSize>;
 type Box = Point & CardSize & { id: string };
+export type LayoutLane = Box & { drillId: string; title: string; pageIds: string[] };
+export type LayoutRegion = Box & { key: string; title: string; pageIds: string[]; lanes: LayoutLane[] };
 export const CARD_WIDTH = 250;
-export const CARD_HEIGHT = 340; // Conservative fallback until the card is measured.
+export const CARD_HEIGHT = 200; // Initial estimate; measured cards drive later expansion.
 const MARGIN = 32, CELL = 400;
 const coordinate = (value: number, fallback: number) => Number.isFinite(value) && Math.abs(value) <= 1e9 ? value : fallback;
 export function cardSize(id: string, sizes: CardSizes = {}): CardSize {
@@ -48,6 +50,53 @@ export function vacantPosition(workspace: Workspace, preferred: Point): Point {
   for (const page of Object.values(workspace.pages)) occupied.add({ id: page.id, ...page.position, ...cardSize(page.id) });
   const box = occupied.place({ id: 'new', ...preferred, ...cardSize('new') });
   return { x: box.x, y: box.y };
+}
+
+function bounds(ids: string[], positions: Record<string, Point>, sizes: CardSizes, padding: { left: number; top: number; right: number; bottom: number }): Omit<Box, 'id'> {
+  const x = Math.min(...ids.map((id) => positions[id].x)) - padding.left;
+  const y = Math.min(...ids.map((id) => positions[id].y)) - padding.top;
+  return { x, y, width: Math.max(...ids.map((id) => positions[id].x + cardSize(id, sizes).width)) + padding.right - x, height: Math.max(...ids.map((id) => positions[id].y + cardSize(id, sizes).height)) + padding.bottom - y };
+}
+export function layoutRegions(workspace: Workspace, positions: Record<string, Point>, sizes: CardSizes = {}, visible?: Set<string>): LayoutRegion[] {
+  const topics = new Map<string, LayoutRegion>();
+  for (const track of researchTracks(workspace)) {
+    const ids = track.pages.filter((page) => positions[page.id] && (!visible || visible.has(page.id))).map((page) => page.id);
+    if (!ids.length) continue;
+    const lane = { id: track.id, drillId: track.id, title: track.title, pageIds: ids, ...bounds(ids, positions, sizes, { left: 24, top: 64, right: 24, bottom: 24 }) };
+    const topic = topics.get(track.topicKey) ?? { id: `topic-frame:${track.topicKey}`, key: track.topicKey, title: track.topic, pageIds: [], lanes: [], x: 0, y: 0, width: 0, height: 0 };
+    topic.pageIds.push(...ids); topic.lanes.push(lane); topics.set(track.topicKey, topic);
+  }
+  for (const region of topics.values()) {
+    region.x = Math.min(...region.lanes.map((lane) => lane.x)) - 24;
+    region.y = Math.min(...region.lanes.map((lane) => lane.y)) - 104;
+    region.width = Math.max(600, Math.max(...region.lanes.map((lane) => lane.x + lane.width)) + 24 - region.x);
+    region.height = Math.max(...region.lanes.map((lane) => lane.y + lane.height)) + 24 - region.y;
+  }
+  return [...topics.values()];
+}
+function placeRegion(box: Box, occupied: Box[]): Point {
+  const next = { ...box };
+  for (;;) {
+    const hits = occupied.filter((other) => overlaps(next, other, 64));
+    if (!hits.length) { occupied.push(next); return { x: next.x - box.x, y: next.y - box.y }; }
+    next.y = Math.max(...hits.map((other) => other.y + other.height + 64));
+  }
+}
+export function resolveHierarchy(workspace: Workspace, sizes: CardSizes = {}, preferredTopic?: string): Record<string, Point> {
+  const positions: Record<string, Point> = {};
+  for (const track of researchTracks(workspace)) Object.assign(positions, resolvePositions(track.pages, sizes));
+  const shift = (ids: string[], delta: Point) => { for (const id of ids) positions[id] = { x: positions[id].x + delta.x, y: positions[id].y + delta.y }; };
+  const manual = (ids: string[]) => ids.some((id) => workspace.pages[id].manuallyPositioned);
+  // Reserve the question heading and its whole lane, not just card rectangles.
+  for (const region of layoutRegions(workspace, positions, sizes)) {
+    const occupied: Box[] = [];
+    for (const lane of [...region.lanes].sort((a, b) => Number(manual(b.pageIds)) - Number(manual(a.pageIds)))) shift(lane.pageIds, placeRegion(lane, occupied));
+  }
+  // Move an entire topic as a rigid body, preserving every internal relationship.
+  const occupied: Box[] = [];
+  const regions = layoutRegions(workspace, positions, sizes).sort((a, b) => Number(b.key === preferredTopic) - Number(a.key === preferredTopic) || Number(manual(b.pageIds)) - Number(manual(a.pageIds)));
+  for (const region of regions) shift(region.pageIds, placeRegion(region, occupied));
+  return positions;
 }
 
 function treePositions(pages: PageNode[], sizes: CardSizes): { positions: Record<string, Point>; width: number; height: number } {
@@ -101,5 +150,6 @@ export function topicLayout(workspace: Workspace, sizes: CardSizes = {}, include
     }
     x += width + 180; rowHeight = Math.max(rowHeight, height);
   }
-  return resolvePositions(Object.values(workspace.pages).map((page) => ({ ...page, position: !includeManual && page.manuallyPositioned ? page.position : positions[page.id] ?? page.position })), sizes);
+  const pages = Object.fromEntries(Object.values(workspace.pages).map((page) => [page.id, { ...page, position: !includeManual && page.manuallyPositioned ? page.position : positions[page.id] ?? page.position }]));
+  return resolveHierarchy({ ...workspace, pages }, sizes);
 }

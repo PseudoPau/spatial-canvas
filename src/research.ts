@@ -24,9 +24,10 @@ export function researchTracks(workspace: Workspace): ResearchTrack[] {
     const root = pages.find((page) => !page.openerNodeId || workspace.pages[page.openerNodeId]?.drillId !== drill.id) ?? pages[0];
     const title = drill.question.trim() || (root?.title ? `未命名 · ${root.title}` : '未命名探索');
     const label = [...labels].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
-    const topic = label || drill.question.trim() || '待命名探索';
+    const topic = drill.topic?.trim() || label || drill.question.trim() || '待命名探索';
     // Shared explicit labels can cluster separate questions without merging their histories.
-    const topicKey = label ? `label:${label.toLocaleLowerCase()}` : `question:${drill.id}`;
+    const explicit = drill.topic?.trim() || label;
+    const topicKey = explicit ? `label:${explicit.toLocaleLowerCase()}` : `question:${drill.id}`;
     const branches = [...children.values()].filter((count) => count > 1).length;
     const suggestions: string[] = [];
     if (!drill.question.trim()) suggestions.push('给这条探索补一个起始问题，明确要回答什么。');

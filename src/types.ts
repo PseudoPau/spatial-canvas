@@ -53,7 +53,7 @@ export type RemovalBatch = {
   drills?: Record<string, Drill>;
 };
 
-export type Drill = { id: string; question: string; summary: string; archived: boolean; createdAt: number; updatedAt: number };
+export type Drill = { id: string; question: string; topic?: string; summary: string; archived: boolean; createdAt: number; updatedAt: number };
 export type TabTrail = { ids: string[]; cursor: number; resume?: boolean; openerSourceId?: string };
 
 export type Workspace = {
@@ -62,7 +62,7 @@ export type Workspace = {
   tabTrails: Record<string, TabTrail>;
   pendingDrillId?: string;
   layoutUndo?: Record<string, { position: Point; manuallyPositioned: boolean }>;
-  layoutVersion?: 1;
+  layoutVersion?: 1 | 2;
   revision?: number;
   pages: Record<string, PageNode>;
   groups: Record<string, CanvasGroup>;
@@ -153,6 +153,10 @@ export type RuntimeRequest =
   | { type: 'workspace:organize'; sizes?: Record<string, { width: number; height: number }>; includeManual?: boolean }
   | { type: 'workspace:resolve-layout'; sizes?: Record<string, { width: number; height: number }> }
   | { type: 'workspace:undo-layout' }
+  | { type: 'topic:move'; key: string; delta: Point; sizes?: Record<string, { width: number; height: number }> }
+  | { type: 'topic:organize'; key: string; sizes?: Record<string, { width: number; height: number }> }
+  | { type: 'topic:rename'; key: string; title: string; sizes?: Record<string, { width: number; height: number }> }
+  | { type: 'drill:topic'; id: string; title: string; sizes?: Record<string, { width: number; height: number }> }
   | { type: 'page:focus'; id: string }
   | { type: 'page:reopen'; id: string };
 
