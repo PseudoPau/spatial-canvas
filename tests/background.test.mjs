@@ -178,3 +178,14 @@ test('deleting a drill keeps live tabs, prevents recapture, and undo rebinds the
   assert.equal(Object.keys((await h.state()).pages).length, 0); assert.equal(h.tabs.size, 1);
   await h.request({ type: 'workspace:undo' }); const restored = await h.state(); assert.equal(restored.pages[page.id].status, 'open'); assert.ok(restored.drills[page.drillId]);
 });
+
+test('measured layout repair persists non-overlapping positions without changing research data', async () => {
+  const h = await setup([{ id: 1, url: 'https://a.test/' }, { id: 2, url: 'https://b.test/' }]);
+  const ids = Object.keys((await h.state()).pages);
+  await h.request({ type: 'entity:update', kind: 'page', id: ids[0], patch: { note: 'Keep this evidence' } });
+  await h.request({ type: 'pages:move', positions: Object.fromEntries(ids.map((id) => [id, { x: 0, y: 0 }])) });
+  const result = await h.request({ type: 'workspace:resolve-layout', sizes: Object.fromEntries(ids.map((id) => [id, { width: 250, height: 500 }])) });
+  assert.equal(result.ok, true);
+  const w = await h.state(); assert.ok(Math.abs(w.pages[ids[0]].position.y - w.pages[ids[1]].position.y) >= 532);
+  assert.equal(w.pages[ids[0]].note, 'Keep this evidence'); assert.equal(w.pages[ids[1]].saved, false); assert.equal(w.layoutVersion, 1);
+});

@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react';
 import type { Workspace } from './types';
-import { drillState, drillTitle } from './drills';
+import { researchTracks } from './research';
 
 export const drillStateLabel = { active: '正在探索', parked: '暂存', archived: '已归档' };
 export default function DrillNavigation({ workspace, selected, onSelect, onCreate }: { workspace: Workspace; selected?: string; onSelect: (id?: string) => void; onCreate: () => void }) {
   const [state, setState] = useState('all');
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(30);
-  const all = useMemo(() => Object.values(workspace.drills).map((drill) => ({ ...drill, title: drillTitle(workspace, drill), state: drillState(workspace, drill.id) }))
+  const all = useMemo(() => researchTracks(workspace).map((track) => ({ ...workspace.drills[track.id], title: track.title, state: workspace.drills[track.id].archived ? 'archived' as const : track.open ? 'active' as const : 'parked' as const }))
     .sort((a, b) => b.updatedAt - a.updatedAt), [workspace]);
   const items = all.filter((drill) => (state === 'all' ? drill.state !== 'archived' : drill.state === state) && drill.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   return <section className="drill-navigation" aria-label="问题与探索">

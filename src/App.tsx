@@ -19,10 +19,14 @@ import AppearanceDialog from './AppearanceDialog';
 import DrillNavigation, { drillStateLabel } from './DrillNavigation';
 import DrillDialog from './DrillDialog';
 import { drillTitle, drillState } from './drills';
+import { cardSize, resolvePositions, topicLayout, type CardSizes } from './layout';
+import { researchTracks } from './research';
+import ResearchPanel from './ResearchPanel';
+import TopicFrame, { type TopicFrameData } from './TopicFrame';
 
-type FlowNode = Node<PageCardData | GroupCardData>;
+type FlowNode = Node<PageCardData | GroupCardData | TopicFrameData>;
 type Filter = 'all' | 'open' | 'saved' | 'starred' | 'closed' | `group:${string}`;
-const nodeTypes = { page: PageCard, group: GroupCard };
+const nodeTypes = { page: PageCard, group: GroupCard, topic: TopicFrame };
 const isExtension = !!globalThis.chrome?.runtime?.id;
 const PREVIEW_KEY = 'spatial-canvas-preview-v3';
 const reasonLabels: Record<string, string> = { 'Saved by you': '主动保留', 'Legacy retention': '旧版留存（可按规则清理）', 'Has a note': '有笔记', 'Has tags': '有标签', 'In a group': '已分组', 'Has a manual relationship': '有手动关联' };
@@ -31,6 +35,11 @@ const explainRetention = (reasons: string[]) => reasons.length ? reasons.map((re
 function CanvasApp() {
   const { appearance, update: updateAppearance, saveError: appearanceError } = useAppearance();
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [researchOpen, setResearchOpen] = useState(false);
+  const [layoutEpoch, setLayoutEpoch] = useState(0);
+  const [sizeRevision, setSizeRevision] = useState(0);
+  const cardSizes = useRef<CardSizes>({});
+  const layoutSaving = useRef(false);
   const [selectedDrillId, setSelectedDrillId] = useState<string>();
   const [drillEditor, setDrillEditor] = useState<'new' | 'edit' | 'split' | 'delete'>();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
@@ -126,6 +135,12 @@ function CanvasApp() {
     setSelection((current) => current.length === next.length && current.every((id, index) => id === next[index]) ? current : next);
   }, []);
   const onNodesChange = useCallback((changes: NodeChange<FlowNode>[]) => {
+    let resized = false;
+    for (const change of changes) if (change.type === 'dimensions' && change.dimensions && workspaceRef.current?.pages[change.id]) {
+      const previous = cardSizes.current[change.id], next = change.dimensions;
+      if (next.width > 0 && next.height > 0 && (!previous || previous.width !== next.width || previous.height !== next.height)) { cardSizes.current[change.id] = { ...next }; resized = true; }
+    }
+    if (resized) setSizeRevision((value) => value + 1);
     setNodes((current) => {
       const next = applyNodeChanges(changes, current);
       if (!changes.some((change) => change.type === 'dimensions')) return next;
@@ -163,6 +178,14 @@ function CanvasApp() {
   };
   const selectedPageIds = selection.filter((id) => !!workspace?.pages[id] && visibleIds.has(id));
   const selectedGroupIds = selection.filter((id) => !!workspace?.groups[id]);
+  const tracks = useMemo(() => workspace ? researchTracks(workspace) : [], [workspace]);
+  const displayPositions = useMemo(() => workspace && !workspace.layoutVersion ? topicLayout(workspace, cardSizes.current) : resolvePositions(Object.values(workspace?.pages ?? {}), cardSizes.current), [workspace, sizeRevision]);
+  useEffect(() => {
+    if (!workspace || dragging.current || layoutSaving.current) return;
+    if (workspace.layoutVersion && !Object.values(workspace.pages).some((page) => page.position.x !== displayPositions[page.id]?.x || page.position.y !== displayPositions[page.id]?.y)) return;
+    layoutSaving.current = true;
+    void send({ type: 'workspace:resolve-layout', sizes: { ...cardSizes.current } }).then((response) => { if (!response.ok) flash(response.error); else setSizeRevision((value) => value + 1); }).finally(() => { layoutSaving.current = false; });
+  }, [workspace, displayPositions, send, flash]);
 
   useEffect(() => {
     if (!workspace) return;
@@ -173,24 +196,39 @@ function CanvasApp() {
     }
     setNodes((previous) => {
       const selected = new Set(previous.filter((node) => node.selected).map((node) => node.id));
+      const previousById = new Map(previous.map((node) => [node.id, node]));
       const groups: FlowNode[] = Object.values(workspace.groups).map((group) => ({
         id: group.id, type: 'group', position: group.position, data: { ...group, onUngroup: ungroup },
         hidden: !group.memberIds.some((id) => visibleIds.has(id)), selected: selected.has(group.id) && group.memberIds.some((id) => visibleIds.has(id)),
         className: 'flow-group-node', style: { width: group.width, height: group.height, zIndex: -2 },
       }));
       const pages: FlowNode[] = Object.values(workspace.pages).map((page) => ({
-        id: page.id, type: 'page', position: page.position, hidden: !visibleIds.has(page.id), selected: selected.has(page.id) && visibleIds.has(page.id),
+        id: page.id, type: 'page', position: displayPositions[page.id], measured: previousById.get(page.id)?.measured, hidden: !visibleIds.has(page.id), selected: selected.has(page.id) && visibleIds.has(page.id),
         data: { ...page, relationMode, relationSource: page.id === relationSourceId, onOpen: openPage, onDelete: deletePage,
           onClose: closePage, onSave: savePage, retained: !!retention.get(page.id)?.length, researched: researched.has(page.id), retentionLabel: explainRetention(retention.get(page.id) ?? []) },
         style: { width: 250, zIndex: 2 },
       }));
-      return [...groups, ...pages];
+      const topics = new Map<string, { title: string; ids: string[]; questions: number }>();
+      for (const track of tracks) {
+        const ids = track.pages.filter((page) => visibleIds.has(page.id)).map((page) => page.id);
+        if (!ids.length) continue;
+        const topic = topics.get(track.topicKey) ?? { title: track.topic, ids: [], questions: 0 };
+        topic.ids.push(...ids); topic.questions++; topics.set(track.topicKey, topic);
+      }
+      const frames: FlowNode[] = [...topics].map(([key, topic]) => {
+        const left = Math.min(...topic.ids.map((id) => displayPositions[id].x)) - 38;
+        const top = Math.min(...topic.ids.map((id) => displayPositions[id].y)) - 90;
+        const right = Math.max(...topic.ids.map((id) => displayPositions[id].x + cardSize(id, cardSizes.current).width)) + 38;
+        const bottom = Math.max(...topic.ids.map((id) => displayPositions[id].y + cardSize(id, cardSizes.current).height)) + 38;
+        return { id: `topic-frame:${key}`, type: 'topic', position: { x: left, y: top }, data: { title: topic.title, subtitle: `${topic.questions} 个问题 · ${topic.ids.length} 个步骤` }, draggable: false, selectable: false, focusable: false, connectable: false, style: { width: right - left, height: bottom - top, zIndex: -4, pointerEvents: 'none' as const } };
+      });
+      return [...frames, ...groups, ...pages];
     });
     setSelection((current) => current.filter((id) => visibleIds.has(id) || workspace.groups[id]?.memberIds.some((member) => visibleIds.has(member))));
     if (selectedRelationId && !workspace.relations[selectedRelationId]) setSelectedRelationId(undefined);
     if (relationSourceId && !visibleIds.has(relationSourceId)) setRelationSourceId(undefined);
     if (filter.startsWith('group:') && !workspace.groups[filter.slice(6)]) setFilter('all');
-  }, [workspace, visibleIds, relationMode, relationSourceId, openPage, deletePage, closePage, savePage, ungroup, retention, researched, selectedRelationId, filter]);
+  }, [workspace, visibleIds, relationMode, relationSourceId, openPage, deletePage, closePage, savePage, ungroup, retention, researched, selectedRelationId, filter, displayPositions, tracks]);
 
   const edges = useMemo((): Edge[] => {
     if (!workspace) return [];
@@ -207,7 +245,15 @@ function CanvasApp() {
 
   const motionDuration = appearance.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250;
   const fittedView = useRef('');
-  const viewKey = `${selectedDrillId ?? ''}:${filter}:${query}`;
+  const viewKey = `${selectedDrillId ?? ''}:${filter}:${query}:${layoutEpoch}`;
+  const organize = async (includeManual = false, undoLayout = false) => {
+    const response = await send(undoLayout ? { type: 'workspace:undo-layout' } : { type: 'workspace:organize', includeManual, sizes: { ...cardSizes.current } });
+    if (!response.ok) { flash(response.error); return; }
+    const latest = await send({ type: 'workspace:get' });
+    if (latest.ok && latest.workspace) installWorkspace(migrateWorkspace(latest.workspace));
+    setLayoutEpoch((value) => value + 1);
+    flash(undoLayout ? '已恢复整理前的位置，重叠卡片仍会自动避让。' : '已按主题和浏览分支整理，可撤销此次整理。');
+  };
   useEffect(() => {
     if (fittedView.current === viewKey || !visibleIds.size) return;
     let second = 0;
@@ -243,7 +289,7 @@ function CanvasApp() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (appearanceOpen || drillEditor) return;
+      if (appearanceOpen || drillEditor || researchOpen) return;
       const target = event.target as HTMLElement;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); searchRef.current?.focus(); return; }
       if (target.closest('input, textarea, select, [contenteditable="true"]') || helpOpen || sessionFormOpen || cleanupPreset) return;
@@ -264,7 +310,7 @@ function CanvasApp() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [act, undo, visibleIds, selectedPageIds, selectedGroupIds, selectedRelationId, createGroup, deletePages, ungroup, fit, helpOpen, sessionFormOpen, cleanupPreset, appearanceOpen, drillEditor]);
+  }, [act, undo, visibleIds, selectedPageIds, selectedGroupIds, selectedRelationId, createGroup, deletePages, ungroup, fit, helpOpen, sessionFormOpen, cleanupPreset, appearanceOpen, drillEditor, researchOpen]);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(undefined);
@@ -332,7 +378,9 @@ function CanvasApp() {
       <div className="canvas-subbar"><div><span>{visiblePages.length} 个网页</span><i /> <span>实线：打开路径</span><span className="manual-key">┄ 手动关联</span></div><div>
         {filter === 'closed' && <button onClick={() => setCleanupPreset('view')}>清理当前结果…</button>}
         <button className={relationMode ? 'active' : ''} onClick={() => { setRelationMode((value) => !value); setRelationSourceId(undefined); }}>{relationMode ? '取消关联' : '↗ 关联网页'}</button>
-        <button onClick={() => void act({ type: 'workspace:organize' }, '已整理自动布局，手动放置的位置已保留。')} disabled={!pages.length}>⌁ 整理布局</button>
+        <button onClick={() => setResearchOpen(true)}>研究脉络与建议</button>
+        <button onClick={() => void organize()} disabled={!pages.length}>⌁ 按主题整理</button>
+        {workspace.layoutUndo && <button onClick={() => void organize(false, true)}>撤销整理</button>}
         <button onClick={() => fit()} disabled={!visiblePages.length}>⛶ 适应视图</button>
       </div></div>
       {selectedDrill && <section className="drill-focus" aria-label="当前探索问题">
@@ -375,7 +423,7 @@ function CanvasApp() {
           minZoom={0.15} maxZoom={2.2} deleteKeyCode={null} fitView fitViewOptions={{ padding: 0.3, maxZoom: 0.9 }}>
           {appearance.background !== 'none' && <Background variant={appearance.background === 'lines' ? BackgroundVariant.Lines : BackgroundVariant.Dots} gap={24} size={1} color="var(--grid)" />}
           <Controls showInteractive={false} position="bottom-left" />
-          {appearance.minimap && pages.length > 10 && <MiniMap pannable zoomable nodeColor={(node) => node.type === 'group' ? 'var(--accent-soft)' : 'var(--accent)'} maskColor="var(--minimap-mask)" />}
+          {appearance.minimap && pages.length > 10 && <MiniMap pannable zoomable nodeColor={(node) => node.type === 'topic' ? 'transparent' : node.type === 'group' ? 'var(--accent-soft)' : 'var(--accent)'} maskColor="var(--minimap-mask)" />}
         </ReactFlow>
         {relationMode && <div className="mode-banner">{relationSourceId ? '再点击一个网页，建立关联' : '点击作为起点的网页'}<button onClick={() => { setRelationMode(false); setRelationSourceId(undefined); }}>取消</button></div>}
         {!visiblePages.length && <div className="empty-state"><div className="empty-orbit"><span /></div><h2>{selectedDrill && !scopePages.length ? '问题已留下，开始寻找线索' : scopePages.length ? '这里还没有匹配的网页' : '从一个问题，走向新的线索'}</h2><p>{scopePages.length ? '试试其他关键词，或清除网页筛选。' : selectedDrill ? '从浏览器地址栏打开网址或搜索问题。需要继续这个问题时，点击“接入下一次探索”。' : '打开网页，探索路径会自动出现。关闭后暂存，随时回来继续。'}</p>{scopePages.length > 0 && <button className="secondary" onClick={() => { setFilter('all'); setQuery(''); }}>查看全部网页</button>}</div>}
@@ -413,6 +461,7 @@ function CanvasApp() {
       if (response.ok) { const latest = await send({ type: 'workspace:get' }); if (latest.ok && latest.workspace) installWorkspace(migrateWorkspace(latest.workspace)); }
       return response;
     }} />}
+    {researchOpen && <ResearchPanel tracks={selectedDrillId ? tracks.filter((track) => track.id === selectedDrillId) : tracks} workspace={workspace} onClose={() => setResearchOpen(false)} onSelect={selectDrill} onEdit={(id) => { selectDrill(id); setDrillEditor('edit'); }} onArchive={(id) => act({ type: 'drill:update', id, archived: true }, '已归档，问题、证据和路径仍保留。')} onOrganize={organize} />}
     {appearanceOpen && <AppearanceDialog value={appearance} onChange={updateAppearance} onClose={() => setAppearanceOpen(false)} saveError={appearanceError} />}
     {cleanupPreset && <CleanupDialog workspace={workspace} initialPreset={cleanupPreset} viewIds={[...visibleIds]} selectionIds={selectedPageIds}
       onClose={() => setCleanupPreset(undefined)} onRun={runCleanup} onExport={download} />}

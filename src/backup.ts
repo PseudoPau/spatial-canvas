@@ -61,6 +61,6 @@ export function parseBackup(data: unknown): Workspace {
 export function exportBackup(workspace: Workspace): string {
   const portablePages = (pages: Record<string, PageNode>) => Object.fromEntries(Object.entries(pages)
     .map(([id, page]) => [id, { ...page, tabId: undefined, windowId: undefined, documentId: undefined, status: 'closed' }]));
-  return JSON.stringify({ ...workspace, undo: [], excludedTabs: {}, tabTrails: {}, pendingDrillId: undefined, pages: portablePages(workspace.pages),
+  return JSON.stringify({ ...workspace, undo: [], layoutUndo: undefined, excludedTabs: {}, tabTrails: {}, pendingDrillId: undefined, pages: portablePages(workspace.pages),
     sessions: Object.fromEntries(Object.entries(workspace.sessions).map(([id, session]) => [id, { ...session, pages: portablePages(session.pages) }])) }, null, 2);
 }

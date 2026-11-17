@@ -1,0 +1,15 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spatial Canvas — 主题与研究流程验证</title></head><body><div id="root"></div><script type="module">
+import { emptyWorkspace } from '/src/types.ts';
+import { newDrill } from '/src/drills.ts';
+const w = emptyWorkspace(); let step = 0;
+function track(question, topic, titles, parents, summary = '') {
+  const drill = newDrill(w, question); drill.summary = summary;
+  const ids = titles.map(() => `fixture_${step++}`);
+  titles.forEach((title, i) => { const id = ids[i]; w.pages[id] = { id, kind:'page', title, url:`https://example.com/${id}`, drillId:drill.id, position:{x:100,y:100}, manuallyPositioned:false, saved:false, status:'closed', note:i === 2 ? '记录关键测量结果，进一步核对条件差异。' : '', tags:i === 0 ? [topic] : [], openerNodeId:parents[i] === undefined ? undefined : ids[parents[i]], createdAt:step+i, updatedAt:step+i }; });
+}
+track('为什么城市夜晚更热？', '城市气候', ['城市夜间升温：起始问题', '路径一 · 建筑蓄热', '混凝土与木材热容量', '路径二 · 地表辐射', '夜间辐射冷却的数据'], [undefined,0,1,0,3]);
+track('树荫能降低多少温度？', '城市气候', ['树荫与地表温度', '观测方法与测量条件', '树冠覆盖的比较研究'], [undefined,0,1], '不同地表与测量时刻需要分别比较，暂不概括统一降温幅度。');
+track('如何读懂一项研究？', '研究方法', ['从摘要找到研究问题', '样本、方法与局限', '记录证据与反例'], [undefined,0,1]);
+localStorage.setItem('spatial-canvas-preview-v3', JSON.stringify(w));
+await import('/src/main.tsx');
+</script></body></html>

@@ -61,6 +61,8 @@ export type Workspace = {
   drills: Record<string, Drill>;
   tabTrails: Record<string, TabTrail>;
   pendingDrillId?: string;
+  layoutUndo?: Record<string, { position: Point; manuallyPositioned: boolean }>;
+  layoutVersion?: 1;
   revision?: number;
   pages: Record<string, PageNode>;
   groups: Record<string, CanvasGroup>;
@@ -148,7 +150,9 @@ export type RuntimeRequest =
   | { type: 'workspace:import'; data: unknown }
   | { type: 'relation:create'; sourceId: string; targetId: string }
   | { type: 'relation:delete'; id: string }
-  | { type: 'workspace:organize' }
+  | { type: 'workspace:organize'; sizes?: Record<string, { width: number; height: number }>; includeManual?: boolean }
+  | { type: 'workspace:resolve-layout'; sizes?: Record<string, { width: number; height: number }> }
+  | { type: 'workspace:undo-layout' }
   | { type: 'page:focus'; id: string }
   | { type: 'page:reopen'; id: string };
 

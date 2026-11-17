@@ -3,8 +3,9 @@ import { cleanClosedPages, closePages, isStarred, removePages, undoRemoval } fro
 import { parseBackup } from './backup';
 import { applyCleanup } from './cleanup';
 import { ensureDrills, mergeDrills, newDrill, splitDrill } from './drills';
+import { resolvePositions, topicLayout, vacantPosition } from './layout';
 const CARD_X_GAP = 310;
-const CARD_Y_GAP = 170;
+
 
 function restoreSession(workspace: Workspace, session: ResearchSession): void {
   const drillIds = new Map<string, string>();
@@ -157,7 +158,25 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
     case 'relation:delete': {
       delete workspace.relations[request.id]; break;
     }
-    case 'workspace:organize': organizeWorkspace(workspace); break;
+    case 'workspace:organize': {
+      workspace.layoutUndo = Object.fromEntries(Object.values(workspace.pages).map((page) => [page.id, { position: { ...page.position }, manuallyPositioned: page.manuallyPositioned }]));
+      const positions = topicLayout(workspace, request.sizes, request.includeManual);
+      workspace.layoutVersion = 1;
+      for (const page of Object.values(workspace.pages)) { page.position = positions[page.id]; if (request.includeManual) page.manuallyPositioned = false; }
+      fitGroupsToMembers(workspace); break;
+    }
+    case 'workspace:resolve-layout': {
+      if (!workspace.layoutVersion && Object.keys(workspace.pages).length) workspace.layoutUndo = Object.fromEntries(Object.values(workspace.pages).map((page) => [page.id, { position: { ...page.position }, manuallyPositioned: page.manuallyPositioned }]));
+      const positions = workspace.layoutVersion ? resolvePositions(Object.values(workspace.pages), request.sizes) : topicLayout(workspace, request.sizes);
+      workspace.layoutVersion = 1;
+      for (const page of Object.values(workspace.pages)) page.position = positions[page.id];
+      fitGroupsToMembers(workspace); break;
+    }
+    case 'workspace:undo-layout': {
+      if (!workspace.layoutUndo) return { ok: false, error: '没有可以撤销的主题整理。' };
+      for (const [id, previous] of Object.entries(workspace.layoutUndo)) if (workspace.pages[id]) Object.assign(workspace.pages[id], structuredClone(previous));
+      delete workspace.layoutUndo; fitGroupsToMembers(workspace); break;
+    }
     case 'session:save': {
       const id = `session_${crypto.randomUUID()}`;
       const ids = new Set(request.ids ?? Object.keys(workspace.pages));
@@ -210,82 +229,10 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
 }
 
 export function initialPosition(workspace: Workspace, openerNodeId?: string) {
-  if (openerNodeId) {
-    const parent = workspace.pages[openerNodeId];
-    if (parent) {
-      const siblingCount = Object.values(workspace.pages).filter(
-        (page) => page.openerNodeId === openerNodeId,
-      ).length;
-      const spreadIndex = siblingCount === 0 ? 0 : Math.ceil(siblingCount / 2) * (siblingCount % 2 ? 1 : -1);
-      return {
-        x: parent.position.x + CARD_X_GAP,
-        y: parent.position.y + spreadIndex * CARD_Y_GAP,
-      };
-    }
-  }
-
-  const rootCount = Object.values(workspace.pages).filter((page) => !page.openerNodeId).length;
-  return {
-    x: 80 + (rootCount % 4) * CARD_X_GAP,
-    y: 100 + Math.floor(rootCount / 4) * CARD_Y_GAP,
-  };
+  const parent = openerNodeId ? workspace.pages[openerNodeId] : undefined;
+  const roots = Object.values(workspace.pages).filter((page) => !page.openerNodeId);
+  return vacantPosition(workspace, parent ? { x: parent.position.x + 350, y: parent.position.y } : { x: 80, y: roots.length ? Math.max(...roots.map((page) => page.position.y)) + 520 : 100 });
 }
-
-function organizeWorkspace(workspace: Workspace): number {
-  const movable = Object.values(workspace.pages)
-    .filter((page) => !page.manuallyPositioned)
-    .sort((a, b) => a.createdAt - b.createdAt);
-  const movableIds = new Set(movable.map((page) => page.id));
-  const incomingManual = new Map<string, string>();
-  for (const relation of Object.values(workspace.relations)) {
-    if (!incomingManual.has(relation.targetId)) incomingManual.set(relation.targetId, relation.sourceId);
-  }
-
-  const depthCache = new Map<string, number>();
-  const getDepth = (id: string, path = new Set<string>()): number => {
-    const cached = depthCache.get(id);
-    if (cached !== undefined) return cached;
-    if (path.has(id)) return 0;
-    const page = workspace.pages[id];
-    if (!page) return 0;
-    const nextPath = new Set(path).add(id);
-    const parentId = page.openerNodeId ?? incomingManual.get(id);
-    if (!parentId) {
-      depthCache.set(id, 0);
-      return 0;
-    }
-    const parent = workspace.pages[parentId];
-    if (!parent) return 0;
-    const depth = movableIds.has(parentId) ? getDepth(parentId, nextPath) + 1 : 1;
-    depthCache.set(id, depth);
-    return depth;
-  };
-
-  const columns = new Map<number, PageNode[]>();
-  for (const page of movable) {
-    const depth = getDepth(page.id);
-    const column = columns.get(depth) ?? [];
-    column.push(page);
-    columns.set(depth, column);
-  }
-
-  for (const [depth, pages] of columns) {
-    pages.forEach((page, index) => {
-      const parent = page.openerNodeId ? workspace.pages[page.openerNodeId] : undefined;
-      const anchoredParent = parent?.manuallyPositioned ? parent : undefined;
-      page.position = {
-        x: anchoredParent ? anchoredParent.position.x + CARD_X_GAP : 80 + depth * CARD_X_GAP,
-        y: anchoredParent ? anchoredParent.position.y + index * CARD_Y_GAP : 90 + index * CARD_Y_GAP,
-      };
-      page.updatedAt = Date.now();
-    });
-  }
-
-  fitGroupsToMembers(workspace);
-
-  return movable.length;
-}
-
 function fitGroupsToMembers(workspace: Workspace): void {
   for (const group of Object.values(workspace.groups)) {
     const members = group.memberIds.map((id) => workspace.pages[id]).filter(Boolean);
