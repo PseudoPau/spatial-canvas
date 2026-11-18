@@ -15,7 +15,7 @@ const seed = [
   {id:'m2',title:'样本、方法与研究局限',host:'pubmed.ncbi.nlm.nih.gov',x:290,y:135,parent:'m1',open:false,note:'区分相关性与因果性。'},
   {id:'m3',title:'整理证据与反例',host:'wikipedia.org',x:560,y:135,parent:'m2',open:false,note:''}]}
 ];
-let work=structuredClone(seed),focus=null,filter='active',tab='path',selected=new Set(),query='',paused=false,undo=[],aiUndo=[],aiIgnored=new Set(),aiApplied=new Set(),aiDrafts=new Map(),aiMeta=new Map(),sheet=null,theme='light',scale=100,aiMode='local',aiEndpoint='',aiModel='',aiKey='';
+let work=structuredClone(seed),focus=null,filter='active',tab='path',selected=new Set(),query='',paused=false,undo=[],aiUndo=[],aiIgnored=new Set(),aiApplied=new Set(),aiManual=new Set(),aiDrafts=new Map(),aiMeta=new Map(),sheet=null,theme='light',scale=100,aiMode='local',aiEndpoint='',aiModel='',aiKey='';
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const current=()=>work.find(t=>t.id===focus),active=t=>!t.pages.length||t.pages.some(p=>p.open),allPages=()=>work.flatMap(t=>t.pages),button=(label,action,cls='button',attrs='')=>`<button class="${cls}" data-action="${action}" ${attrs}>${label}</button>`;
 function notify(message){$('#toast').textContent=message;$('#toast').classList.remove('hidden');clearTimeout(notify.timer);notify.timer=setTimeout(()=>$('#toast').classList.add('hidden'),3500)}
@@ -57,13 +57,14 @@ function aiSuggestionsFor(t){
   {field:'gap',label:'待核对问题',target:'openQuestions',value:i.gap,detail:'基于现有标题、路径和笔记提出，采用后会显示在证据页。'}
  ];
  return items.map(item=>{
-  const key=`${t.id}:${item.field}`,meta=aiMeta.get(key)||{explorationId:t.id,field:item.target,sourceIds:i.source,sourceSnapshot:Object.fromEntries(i.source.map(id=>[id,pageSnapshot(t.pages.find(p=>p.id===id))]))};
+  const key=`${t.id}:${item.field}`,meta=aiMeta.get(key)||{explorationId:t.id,field:item.target,original:fieldValue(t,item.target),generated:item.value,sourceIds:i.source,sourceSnapshot:Object.fromEntries(i.source.map(id=>[id,pageSnapshot(t.pages.find(p=>p.id===id))]))};
+  if(!meta.generated)meta.generated=item.value;
   aiMeta.set(key,meta);if(!aiDrafts.has(key))aiDrafts.set(key,item.value);
   return {...item,key,value:aiDrafts.get(key),...meta};
  });
 }
 function aiStale(t,s){return !t||!s.sourceIds?.length||s.sourceIds.some(id=>{const p=t.pages.find(page=>page.id===id),old=s.sourceSnapshot?.[id];return !p||!old||p.title!==old.title||p.host!==old.host})}
-function aiStatus(t,s){if(aiStale(t,s))return '来源已失效';if(aiApplied.has(s.key))return '已采用';if(aiIgnored.has(s.key))return '已忽略';return '待确认'}
+function aiStatus(t,s){if(aiStale(t,s))return '来源已失效';if(aiApplied.has(s.key))return '已采用';if(aiIgnored.has(s.key))return '已忽略';if(aiManual.has(s.key))return '手动修改';return '待确认'}
 function fieldValue(t,field){return field==='openQuestions'?structuredClone(t.openQuestions||[]):t[field]??''}
 function setFieldValue(t,field,value){if(field==='openQuestions')t.openQuestions=structuredClone(value);else t[field]=value}
 function sameValue(a,b){return JSON.stringify(a)===JSON.stringify(b)}
@@ -77,13 +78,13 @@ function undoAi(key){
 }
 function applyAiBatch(t){
  const list=aiSuggestionsFor(t),selectedKeys=new Set([...document.querySelectorAll('[data-ai-select]:checked')].map(el=>el.dataset.aiSelect)),patches=[];
- list.filter(s=>selectedKeys.has(s.key)&&aiStatus(t,s)==='待确认').forEach(s=>{const draft=(aiDrafts.get(s.key)||'').trim();if(!draft||aiStale(t,s))return;const before=fieldValue(t,s.target),after=s.target==='openQuestions'?[...before,...(before.includes(draft)?[]:[draft])]:draft;patches.push({key:s.key,target:{explorationId:t.id,field:s.target},before,after});setFieldValue(t,s.target,after);aiApplied.add(s.key)});
+ list.filter(s=>selectedKeys.has(s.key)&&aiStatus(t,s)==='待确认'&&!aiManual.has(s.key)).forEach(s=>{const draft=(aiDrafts.get(s.key)||'').trim();if(!draft||aiStale(t,s))return;const before=fieldValue(t,s.target),after=s.target==='openQuestions'?[...before,...(before.includes(draft)?[]:[draft])]:draft;patches.push({key:s.key,target:{explorationId:t.id,field:s.target},before,after});setFieldValue(t,s.target,after);aiApplied.add(s.key)});
  if(!patches.length){notify('没有可应用的建议');return}
  aiUndo.push({key:'batch-'+Date.now(),batch:true,patches});render();notify(`已应用 ${patches.length} 条建议 · Ctrl+Z 可整体撤销`);
 }
 function aiPanel(t){
  const list=aiSuggestionsFor(t),pending=list.filter(s=>aiStatus(t,s)==='待确认').length;
- const card=s=>{const status=aiStatus(t,s),sources=s.sourceIds.map(id=>{const p=t.pages.find(page=>page.id===id);return p?button(esc(p.title),'locate-ai','button ghost',`data-id="${id}"`):''}).join('');return `<article class="ai-suggestion ${status!=='待确认'?'settled':''}"><div class="ai-suggestion-head"><label class="ai-select"><input type="checkbox" data-ai-select="${s.key}" ${status==='待确认'?'checked':''} ${status!=='待确认'?'disabled':''}>纳入草案</label><span class="ai-kind">${s.label}</span><span class="ai-status">${status}</span></div><textarea data-ai-edit="${s.key}" rows="3" ${status==='来源已失效'?'disabled':''}>${esc(s.value)}</textarea><p>${esc(s.detail)}</p><div class="ai-source">${sources||'来源已失效，无法采用'}</div><div class="ai-actions">${status==='已采用'?button('撤销','ai-undo','button ghost',`data-ai-id="${s.key}"`):status==='待确认'?button('移出草案','ai-ignore','button ghost',`data-ai-id="${s.key}"`):''}</div></article>`};
+ const card=s=>{const status=aiStatus(t,s),sources=s.sourceIds.map(id=>{const p=t.pages.find(page=>page.id===id);return p?button(esc(p.title),'locate-ai','button ghost',`data-id="${id}"`):''}).join(''),old=s.target==='openQuestions'?(s.original||[]).join('；'):(s.original||'');return `<article class="ai-suggestion ${status!=='待确认'?'settled':''}"><div class="ai-suggestion-head"><label class="ai-select"><input type="checkbox" data-ai-select="${s.key}" ${status==='待确认'?'checked':''} ${status!=='待确认'?'disabled':''}>纳入草案</label><span class="ai-kind">${s.label}</span><span class="ai-status">${status}</span></div><div class="ai-diff"><div class="ai-original"><span>原内容</span><mark>${esc(old||'尚未填写')}</mark></div><span class="ai-arrow">→</span><textarea data-ai-edit="${s.key}" rows="3" ${status==='来源已失效'?'disabled':''}>${esc(s.value)}</textarea></div><p>${esc(s.detail)}</p><div class="ai-source">${sources||'来源已失效，无法采用'}</div><div class="ai-actions">${status==='已采用'?button('撤销','ai-undo','button ghost',`data-ai-id="${s.key}"`):status==='待确认'?button('移出草案','ai-ignore','button ghost',`data-ai-id="${s.key}"`):''}</div></article>`};
  return `<aside class="ai-panel" aria-label="整理建议"><div class="ai-panel-head"><div><span class="eyebrow">${aiMode==='local'?'本地预设':'配置入口'}</span><h2>整理草案</h2></div>${button('×','close-ai','button ghost','aria-label="关闭整理建议"')}</div><p class="ai-disclaimer">${aiMode==='local'?'预设示例 · 未调用模型':'原型不会发送数据 · API 尚未接入'}</p>${list.length?`<div class="ai-batch-summary"><span>${pending} 项建议 · 只修改整理字段</span>${button('应用选中建议','ai-apply-all','button primary')} ${button('稍后处理','close-ai','button ghost')}</div>${list.map(card).join('')}`:'<p class="empty-message">这条探索还没有网页，暂不生成整理建议。</p>'}</aside>`;
 }
 function detail(t,p){
@@ -127,9 +128,9 @@ document.addEventListener('click',e=>{
   const after=s.target==='openQuestions'?[...before,...(before.includes(draft)?[]:[draft])]:draft;
   aiUndo.push({key,target:{explorationId:t.id,field:s.target},before,after});setFieldValue(t,s.target,after);aiApplied.add(key);render();notify('已采用建议 · 只修改 '+({title:'探索标题',topic:'主题',summary:'路径摘要',openQuestions:'待核对问题'}[s.target]));return
  }
- if(a==='reset'){work=structuredClone(seed);undo=[];aiUndo=[];aiIgnored.clear();aiApplied.clear();aiDrafts.clear();aiMeta.clear();aiEndpoint='';aiModel='';aiKey='';aiMode='local';paused=false;filter='active';route(null)}
+ if(a==='reset'){work=structuredClone(seed);undo=[];aiUndo=[];aiIgnored.clear();aiApplied.clear();aiManual.clear();aiDrafts.clear();aiMeta.clear();aiEndpoint='';aiModel='';aiKey='';aiMode='local';paused=false;filter='active';route(null)}
 });
-document.addEventListener('input',e=>{if(e.target.dataset.aiEdit)aiDrafts.set(e.target.dataset.aiEdit,e.target.value);if(e.target.id==='ai-endpoint')aiEndpoint=e.target.value;if(e.target.id==='ai-model')aiModel=e.target.value;if(e.target.id==='ai-key')aiKey=e.target.value});
+document.addEventListener('input',e=>{if(e.target.dataset.aiEdit){aiDrafts.set(e.target.dataset.aiEdit,e.target.value);const meta=aiMeta.get(e.target.dataset.aiEdit);if(meta&&e.target.value.trim()!==String(meta.generated).trim())aiManual.add(e.target.dataset.aiEdit)}if(e.target.id==='ai-endpoint')aiEndpoint=e.target.value;if(e.target.id==='ai-model')aiModel=e.target.value;if(e.target.id==='ai-key')aiKey=e.target.value});
 document.addEventListener('change',e=>{if(e.target.id==='theme'){theme=e.target.value;render()}if(e.target.id==='scale'){scale=Number(e.target.value);render()}if(e.target.name==='ai-mode'){aiMode=e.target.value;render()}});
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){sheet=null;selected.clear();render();return}
