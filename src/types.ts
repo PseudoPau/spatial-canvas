@@ -152,11 +152,11 @@ export type RuntimeRequest =
   | { type: 'workspace:import'; data: unknown }
   | { type: 'relation:create'; sourceId: string; targetId: string }
   | { type: 'relation:delete'; id: string }
-  | { type: 'workspace:organize'; sizes?: Record<string, { width: number; height: number }>; includeManual?: boolean }
-  | { type: 'workspace:resolve-layout'; sizes?: Record<string, { width: number; height: number }> }
+  | { type: 'workspace:organize'; sizes?: Record<string, { width: number; height: number }>; includeManual?: boolean; ids?: string[] }
+  | { type: 'workspace:resolve-layout'; sizes?: Record<string, { width: number; height: number }>; ids?: string[] }
   | { type: 'workspace:undo-layout' }
-  | { type: 'topic:move'; key: string; delta: Point; sizes?: Record<string, { width: number; height: number }> }
-  | { type: 'topic:organize'; key: string; sizes?: Record<string, { width: number; height: number }> }
+  | { type: 'topic:move'; key: string; delta: Point; sizes?: Record<string, { width: number; height: number }>; ids?: string[] }
+  | { type: 'topic:organize'; key: string; sizes?: Record<string, { width: number; height: number }>; ids?: string[] }
   | { type: 'topic:rename'; key: string; title: string; sizes?: Record<string, { width: number; height: number }> }
   | { type: 'topic:delete'; key: string }
   | { type: 'drill:topic'; id: string; title: string; sizes?: Record<string, { width: number; height: number }> }

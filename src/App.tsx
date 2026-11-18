@@ -19,7 +19,7 @@ import AppearanceDialog from './AppearanceDialog';
 import DrillNavigation, { drillStateLabel } from './DrillNavigation';
 import DrillDialog from './DrillDialog';
 import { drillTitle, drillState } from './drills';
-import { layoutRegions, resolveHierarchy, topicLayout, type CardSizes } from './layout';
+import { layoutRegions, resolveHierarchy, topicLayout, workspaceForLayout, type CardSizes } from './layout';
 import { researchTracks } from './research';
 import ResearchPanel from './ResearchPanel';
 import TopicFrame, { type TopicFrameData } from './TopicFrame';
@@ -193,13 +193,18 @@ function CanvasApp() {
     return response;
   }, [send, installWorkspace, flash]);
   const tracks = useMemo(() => workspace ? researchTracks(workspace) : [], [workspace]);
-  const displayPositions = useMemo(() => !workspace ? {} : workspace.layoutVersion !== 2 ? topicLayout(workspace, cardSizes.current, true) : resolveHierarchy(workspace, cardSizes.current), [workspace, sizeRevision]);
+  const layoutProjection = useMemo(() => workspace ? workspaceForLayout(workspace, visibleIds) : undefined, [workspace, visibleIds]);
+  const displayPositions = useMemo(() => {
+    if (!workspace || !layoutProjection) return {};
+    const calculated = workspace.layoutVersion !== 2 ? topicLayout(layoutProjection, cardSizes.current, true) : resolveHierarchy(layoutProjection, cardSizes.current);
+    return Object.fromEntries(Object.values(workspace.pages).map((page) => [page.id, calculated[page.id] ?? page.position]));
+  }, [workspace, layoutProjection, sizeRevision]);
   useEffect(() => {
     if (!workspace || dragging.current || layoutSaving.current) return;
-    if (workspace.layoutVersion === 2 && !Object.values(workspace.pages).some((page) => page.position.x !== displayPositions[page.id]?.x || page.position.y !== displayPositions[page.id]?.y)) return;
+    if (workspace.layoutVersion === 2 && ![...visibleIds].some((id) => workspace.pages[id] && (workspace.pages[id].position.x !== displayPositions[id]?.x || workspace.pages[id].position.y !== displayPositions[id]?.y))) return;
     layoutSaving.current = true;
-    void send({ type: 'workspace:resolve-layout', sizes: { ...cardSizes.current } }).then((response) => { if (!response.ok) flash(response.error); else setSizeRevision((value) => value + 1); }).finally(() => { layoutSaving.current = false; });
-  }, [workspace, displayPositions, send, flash]);
+    void send({ type: 'workspace:resolve-layout', ids: [...visibleIds], sizes: { ...cardSizes.current } }).then((response) => { if (!response.ok) flash(response.error); else setSizeRevision((value) => value + 1); }).finally(() => { layoutSaving.current = false; });
+  }, [workspace, displayPositions, visibleIds, send, flash]);
 
   useEffect(() => {
     if (!workspace) return;
@@ -227,8 +232,8 @@ function CanvasApp() {
         data: { ...region, memberIds: tracks.filter((track) => track.topicKey === region.key).flatMap((track) => track.pages.map((page) => page.id)),
           onRename: (key: string, title: string) => setTopicEditor({ key, title }),
           onAssign: (drillId: string, title: string) => setTopicEditor({ drillId, title }), onOpen: selectDrill,
-          onArrange: (key: string) => { void topicOperation({ type: 'topic:organize', key, sizes: { ...cardSizes.current } }); },
-          onNudge: (key: string, delta: { x: number; y: number }) => { void topicOperation({ type: 'topic:move', key, delta, sizes: { ...cardSizes.current } }); },
+          onArrange: (key: string) => { void topicOperation({ type: 'topic:organize', key, ids: region.pageIds, sizes: { ...cardSizes.current } }); },
+          onNudge: (key: string, delta: { x: number; y: number }) => { void topicOperation({ type: 'topic:move', key, ids: region.pageIds, delta, sizes: { ...cardSizes.current } }); },
           onDelete: (key: string, title: string, count: number) => setTopicDelete({ key, title, count }),
         }, draggable: true, dragHandle: '.topic-drag-handle', selectable: false, focusable: false, connectable: false,
         style: { width: region.width, height: region.height, zIndex: -4, pointerEvents: 'none' as const },
@@ -258,7 +263,7 @@ function CanvasApp() {
   const fittedView = useRef('');
   const viewKey = `${selectedDrillId ?? ''}:${filter}:${query}:${layoutEpoch}`;
   const organize = async (includeManual = false, undoLayout = false) => {
-    const response = await send(undoLayout ? { type: 'workspace:undo-layout' } : { type: 'workspace:organize', includeManual, sizes: { ...cardSizes.current } });
+    const response = await send(undoLayout ? { type: 'workspace:undo-layout' } : { type: 'workspace:organize', ids: [...visibleIds], includeManual, sizes: { ...cardSizes.current } });
     if (!response.ok) { flash(response.error); return; }
     const latest = await send({ type: 'workspace:get' });
     if (latest.ok && latest.workspace) installWorkspace(migrateWorkspace(latest.workspace));
@@ -384,7 +389,7 @@ function CanvasApp() {
         <label className="search"><span>⌕</span><input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索标题、网址、笔记、标签" aria-label="搜索网页" /><kbd>Ctrl F</kbd>{query && <button aria-label="清空搜索" onClick={() => setQuery('')}>×</button>}</label>
         <button className="secondary undo-button" onClick={undo} disabled={!workspace.undo.length} title="撤销最近一次节点移除（Ctrl+Z）">↶ <span>撤销移除</span></button>
         <button className="secondary cleanup-open" onClick={() => setCleanupPreset('safe')}>清理画布</button>
-        <button className="primary" disabled={!scopePages.length} onClick={() => setSessionFormOpen(true)}>保存会话</button>
+        <button className="primary" disabled={!visiblePages.length} onClick={() => setSessionFormOpen(true)}>保存会话</button>
       </header>
       <div className="canvas-subbar"><div><span>{visiblePages.length} 个网页</span><i /> <span>{filter === 'closed' ? '灰色虚线：已收起' : '实线：打开路径'}</span><span className="manual-key">┄ 手动关联</span>{filter === 'all' && !selectedDrillId && <span className="canvas-scope-note">已收起内容在左侧单独查看</span>}</div><div>
         {filter === 'closed' && <button onClick={() => setCleanupPreset('view')}>清理当前结果…</button>}
@@ -499,7 +504,7 @@ function CanvasApp() {
     {cleanupPreset && <CleanupDialog workspace={workspace} initialPreset={cleanupPreset} viewIds={[...visibleIds]} selectionIds={selectedPageIds}
       onClose={() => setCleanupPreset(undefined)} onRun={runCleanup} onExport={download} />}
     {menu && menuPage && <div className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu"><button onClick={() => openPage(menu.id)}>{menuPage.status === 'open' ? '前往网页' : '重新打开'}</button><button onClick={() => savePage(menu.id, !isStarred(menuPage))}>{isStarred(menuPage) ? '取消主动保留' : '保留网页'}</button><button onClick={() => void copyLinks([menu.id])}>复制链接</button>{menuPage.status === 'open' && <button onClick={() => closePage(menu.id)}>关闭标签页</button>}<button className="danger" onClick={() => deletePage(menu.id)}>移除记录（可撤销）</button></div>}
-    {sessionFormOpen && <div className="modal-backdrop" onClick={() => setSessionFormOpen(false)}><section className="dialog" role="dialog" aria-modal="true" aria-labelledby="session-title" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Escape') setSessionFormOpen(false); }}><button className="dialog-close" aria-label="关闭对话框" onClick={() => setSessionFormOpen(false)}>×</button><span className="eyebrow">保存阶段</span><h2 id="session-title">为这次探索留一个起点</h2><p>保存{selectedPageIds.length ? `选中的 ${selectedPageIds.length}` : `当前探索范围的 ${scopePages.length}`} 个网页，以及笔记、分组和关联。下次恢复时会合并到画布。</p><form onSubmit={(event) => { event.preventDefault(); void act({ type: 'session:save', title: sessionName, ids: selectedPageIds.length ? selectedPageIds : scopePages.map((page) => page.id) }, '研究会话已保存。').then((ok) => { if (ok) { setSessionFormOpen(false); setSessionName(''); } }); }}><label className="field"><span>会话名称</span><input autoFocus maxLength={100} value={sessionName} onChange={(event) => setSessionName(event.target.value)} placeholder="例如：画布浏览器 · 第一轮调研" required /></label><button className="primary wide" type="submit">保存研究会话</button></form></section></div>}
+    {sessionFormOpen && <div className="modal-backdrop" onClick={() => setSessionFormOpen(false)}><section className="dialog" role="dialog" aria-modal="true" aria-labelledby="session-title" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Escape') setSessionFormOpen(false); }}><button className="dialog-close" aria-label="关闭对话框" onClick={() => setSessionFormOpen(false)}>×</button><span className="eyebrow">保存阶段</span><h2 id="session-title">为这次探索留一个起点</h2><p>保存{selectedPageIds.length ? `选中的 ${selectedPageIds.length}` : `当前视图的 ${visiblePages.length}`} 个网页，以及笔记、分组和关联。下次恢复时会合并到画布。</p><form onSubmit={(event) => { event.preventDefault(); void act({ type: 'session:save', title: sessionName, ids: selectedPageIds.length ? selectedPageIds : visiblePages.map((page) => page.id) }, '研究会话已保存。').then((ok) => { if (ok) { setSessionFormOpen(false); setSessionName(''); } }); }}><label className="field"><span>会话名称</span><input autoFocus maxLength={100} value={sessionName} onChange={(event) => setSessionName(event.target.value)} placeholder="例如：画布浏览器 · 第一轮调研" required /></label><button className="primary wide" type="submit">保存研究会话</button></form></section></div>}
     {helpOpen && <div className="modal-backdrop" onClick={() => setHelpOpen(false)}><section className="dialog" role="dialog" aria-modal="true" aria-labelledby="help-title" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Escape') setHelpOpen(false); }}><button autoFocus className="dialog-close" aria-label="关闭帮助" onClick={() => setHelpOpen(false)}>×</button><span className="eyebrow">使用说明</span><h2 id="help-title">探索可以发散，线索不会散落</h2><p>一个问题是一条 drill。网页跳转会留下步骤和分支，关闭标签页后路径置灰暂存；主动清理才移除记录。</p><p>地址栏开始新探索，链接跳转延续当前路径。可把分支独立探索，也可合并问题。“收起”关闭标签页；“移除”同时移除记录。最近 20 次节点移除可撤销。保存会话可以留住一个阶段的完整资料。</p><dl className="shortcuts"><dt>搜索网页</dt><dd>Ctrl / ⌘ F</dd><dt>全选当前视图</dt><dd>Ctrl / ⌘ A</dd><dt>撤销节点移除</dt><dd>Ctrl / ⌘ Z</dd><dt>创建分组</dt><dd>G</dd><dt>适应选中 / 全部</dt><dd>F</dd><dt>移除选中内容</dt><dd>Delete</dd><dt>退出当前操作</dt><dd>Esc</dd></dl>{!isExtension && <p className="help-note">当前是交互预览，所有操作使用示例数据。要跟踪真实网页，请在 Edge 扩展页加载项目的 dist 文件夹。</p>}</section></div>}
   </main>;
 }

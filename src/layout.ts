@@ -16,6 +16,18 @@ export function cardSize(id: string, sizes: CardSizes = {}): CardSize {
 }
 export const overlaps = (a: Box, b: Box, margin = MARGIN) => a.x < b.x + b.width + margin && a.x + a.width + margin > b.x && a.y < b.y + b.height + margin && a.y + a.height + margin > b.y;
 
+// Layout is a projection of a view. Keeping the projection separate prevents parked records
+// from moving the active canvas or being changed by an operation aimed at that canvas.
+export function workspaceForLayout<T extends Workspace>(workspace: T, ids?: Iterable<string>): T {
+  if (!ids) return workspace;
+  const allowed = new Set([...ids].filter((id) => !!workspace.pages[id]));
+  return { ...workspace,
+    pages: Object.fromEntries(Object.entries(workspace.pages).filter(([id]) => allowed.has(id))),
+    groups: Object.fromEntries(Object.entries(workspace.groups).map(([id, group]) => [id, { ...group, memberIds: group.memberIds.filter((member) => allowed.has(member)) }] as const).filter(([, group]) => group.memberIds.length)),
+    relations: Object.fromEntries(Object.entries(workspace.relations).filter(([, relation]) => allowed.has(relation.sourceId) && allowed.has(relation.targetId))),
+  } as T;
+}
+
 // Spatial buckets avoid comparing every pair in large histories.
 class Occupancy {
   cells = new Map<string, Set<Box>>();

@@ -3,7 +3,7 @@ import { cleanClosedPages, closePages, isStarred, removePages, undoRemoval } fro
 import { parseBackup } from './backup';
 import { applyCleanup } from './cleanup';
 import { ensureDrills, mergeDrills, newDrill, splitDrill } from './drills';
-import { resolveHierarchy, layoutRegions, topicLayout, vacantPosition } from './layout';
+import { resolveHierarchy, layoutRegions, topicLayout, vacantPosition, workspaceForLayout } from './layout';
 import { researchTracks } from './research';
 const CARD_X_GAP = 310;
 
@@ -161,18 +161,20 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
     }
     case 'workspace:organize': {
       delete workspace.topicUndo;
-      workspace.layoutUndo = Object.fromEntries(Object.values(workspace.pages).map((page) => [page.id, { position: { ...page.position }, manuallyPositioned: page.manuallyPositioned }]));
-      const positions = topicLayout(workspace, request.sizes, request.includeManual);
+      const scoped = workspaceForLayout(workspace, request.ids);
+      workspace.layoutUndo = Object.fromEntries(Object.values(scoped.pages).map((page) => [page.id, { position: { ...page.position }, manuallyPositioned: page.manuallyPositioned }]));
+      const positions = topicLayout(scoped, request.sizes, request.includeManual);
       workspace.layoutVersion = 2;
-      for (const page of Object.values(workspace.pages)) { page.position = positions[page.id]; if (request.includeManual) page.manuallyPositioned = false; }
+      for (const page of Object.values(scoped.pages)) { page.position = positions[page.id]; if (request.includeManual) page.manuallyPositioned = false; }
       fitGroupsToMembers(workspace); break;
     }
     case 'workspace:resolve-layout': {
       delete workspace.topicUndo;
-      if (workspace.layoutVersion !== 2 && Object.keys(workspace.pages).length) workspace.layoutUndo = Object.fromEntries(Object.values(workspace.pages).map((page) => [page.id, { position: { ...page.position }, manuallyPositioned: page.manuallyPositioned }]));
-      const positions = workspace.layoutVersion === 2 ? resolveHierarchy(workspace, request.sizes) : topicLayout(workspace, request.sizes, true);
+      const scoped = workspaceForLayout(workspace, request.ids);
+      if (workspace.layoutVersion !== 2 && Object.keys(scoped.pages).length) workspace.layoutUndo = Object.fromEntries(Object.values(scoped.pages).map((page) => [page.id, { position: { ...page.position }, manuallyPositioned: page.manuallyPositioned }]));
+      const positions = workspace.layoutVersion === 2 ? resolveHierarchy(scoped, request.sizes) : topicLayout(scoped, request.sizes, true);
       workspace.layoutVersion = 2;
-      for (const page of Object.values(workspace.pages)) page.position = positions[page.id];
+      for (const page of Object.values(scoped.pages)) page.position = positions[page.id];
       fitGroupsToMembers(workspace); break;
     }
     case 'workspace:undo-layout': {
@@ -188,21 +190,22 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
     case 'topic:organize': {
       delete workspace.topicUndo;
       if (request.type === 'topic:move' && (!Number.isFinite(request.delta.x) || !Number.isFinite(request.delta.y) || Math.abs(request.delta.x) > 1e7 || Math.abs(request.delta.y) > 1e7)) return { ok: false, error: '移动距离无效。' };
-      const before = Object.fromEntries(Object.values(workspace.pages).map((page) => [page.id, page.position]));
-      const region = layoutRegions(workspace, before, request.sizes).find((item) => item.key === request.key);
+      const scoped = workspaceForLayout(workspace, request.ids);
+      const before = Object.fromEntries(Object.values(scoped.pages).map((page) => [page.id, page.position]));
+      const region = layoutRegions(scoped, before, request.sizes).find((item) => item.key === request.key);
       if (!region) return { ok: false, error: '这个主题已不存在，请重新选择。' };
-      workspace.layoutUndo = Object.fromEntries(Object.values(workspace.pages).map((page) => [page.id, { position: { ...page.position }, manuallyPositioned: page.manuallyPositioned }]));
+      workspace.layoutUndo = Object.fromEntries(Object.values(scoped.pages).map((page) => [page.id, { position: { ...page.position }, manuallyPositioned: page.manuallyPositioned }]));
       if (request.type === 'topic:move') {
         for (const id of region.pageIds) { const page = workspace.pages[id]; page.position = { x: page.position.x + request.delta.x, y: page.position.y + request.delta.y }; page.manuallyPositioned = true; }
       } else {
         const ids = new Set(region.pageIds);
-        const subset = { ...workspace, pages: Object.fromEntries(Object.entries(workspace.pages).filter(([id]) => ids.has(id))) };
+        const subset = workspaceForLayout(scoped, ids);
         const next = topicLayout(subset, request.sizes, true);
         const arranged = layoutRegions(subset, next, request.sizes)[0];
         for (const id of region.pageIds) { workspace.pages[id].position = { x: next[id].x + region.x - arranged.x, y: next[id].y + region.y - arranged.y }; workspace.pages[id].manuallyPositioned = false; }
       }
-      const positions = resolveHierarchy(workspace, request.sizes, request.key);
-      for (const page of Object.values(workspace.pages)) page.position = positions[page.id];
+      const positions = resolveHierarchy(scoped, request.sizes, request.key);
+      for (const page of Object.values(scoped.pages)) page.position = positions[page.id];
       workspace.layoutVersion = 2; fitGroupsToMembers(workspace); break;
     }
     case 'topic:rename':

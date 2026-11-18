@@ -44,6 +44,12 @@ test('organize can include manual positions and undo restores layout without dro
   mutateWorkspace(w, { type: 'workspace:undo-layout' });
   assert.deepEqual(w.pages.a.position, { x: 900, y: 700 }); assert.equal(w.pages.a.manuallyPositioned, true); assert.ok(w.pages.new);
 });
+test('view-scoped layout leaves parked nodes and their positions untouched', () => {
+  const w = space(page('open', { status: 'open', position: { x: 20, y: 20 } }), page('parked', { status: 'closed', position: { x: 900, y: 700 } }));
+  const before = structuredClone(w.pages.parked.position);
+  mutateWorkspace(w, { type: 'workspace:resolve-layout', ids: ['open'] });
+  assert.deepEqual(w.pages.parked.position, before);
+});
 test('thousands of old nodes and long cyclic paths produce finite collision-free positions', () => {
   const nodes = Array.from({ length: 2200 }, (_, i) => page(`p${i}`, { openerNodeId: i ? `p${i - 1}` : undefined }));
   const w = space(...nodes); w.pages.p0.openerNodeId = 'p2199';
