@@ -8,6 +8,8 @@
 
 完整的产品定义、数据模型、流程、问题清单和 5 分钟演示脚本见 [docs/product-definition.md](docs/product-definition.md)。
 
+最新已确认的产品决策、风险解决方案与验收条件见 [docs/product-decisions.md](docs/product-decisions.md)，其中明确区分设计目标和当前实现缺陷。
+
 ## 安装和运行
 
 需要 Node.js 24 或更新版本。
