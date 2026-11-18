@@ -5,6 +5,7 @@ import { isWebUrl } from './backup';
 import { applyCleanup, planCleanup } from './cleanup';
 import { captureTab, recordNavigation } from './navigation';
 import { CLEANUP_PROTOCOL } from './cleanupClient';
+import { researchTracks } from './research';
 
 const CANVAS_URL = chrome.runtime.getURL('index.html');
 let queue: Promise<unknown> = Promise.resolve();
@@ -141,6 +142,20 @@ async function handleRequest(request: RuntimeRequest): Promise<RuntimeResponse> 
       const page = workspace.pages[request.id];
       if (!page) return { ok: false, error: 'Page no longer exists.' };
       return { ok: true, tabId: await focusOrReopen(workspace, page) };
+    }
+    if (request.type === 'topic:delete') {
+      const ids = [...new Set(researchTracks(workspace).filter((track) => track.topicKey === request.key).flatMap((track) => track.pages.map((page) => page.id)))];
+      for (const id of ids) {
+        const page = workspace.pages[id];
+        if (page?.tabId === undefined) continue;
+        const tab = await chrome.tabs.get(page.tabId).catch(() => undefined);
+        if (!tab || !sameDocument(tab.url ?? '', page.url)) continue;
+        try { await chrome.tabs.remove(page.tabId); }
+        catch { return { ok: false, error: '有标签页未能关闭，主题及节点均已保留。' }; }
+      }
+      const response = mutateWorkspace(workspace, request);
+      if (response.ok) await saveWorkspace(workspace);
+      return response;
     }
     if (request.type === 'pages:close' || request.type === 'pages:delete' || request.type === 'page:delete') {
       const ids = request.type === 'page:delete' ? [request.id] : [...new Set(request.ids)];

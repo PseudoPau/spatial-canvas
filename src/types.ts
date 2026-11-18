@@ -158,6 +158,7 @@ export type RuntimeRequest =
   | { type: 'topic:move'; key: string; delta: Point; sizes?: Record<string, { width: number; height: number }> }
   | { type: 'topic:organize'; key: string; sizes?: Record<string, { width: number; height: number }> }
   | { type: 'topic:rename'; key: string; title: string; sizes?: Record<string, { width: number; height: number }> }
+  | { type: 'topic:delete'; key: string }
   | { type: 'drill:topic'; id: string; title: string; sizes?: Record<string, { width: number; height: number }> }
   | { type: 'page:focus'; id: string }
   | { type: 'page:reopen'; id: string };

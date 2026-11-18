@@ -5,7 +5,7 @@ export type CardSize = { width: number; height: number };
 export type CardSizes = Record<string, CardSize>;
 type Box = Point & CardSize & { id: string };
 export type LayoutLane = Box & { drillId: string; title: string; pageIds: string[] };
-export type LayoutRegion = Box & { key: string; title: string; topicSource: 'manual' | 'group' | 'tag' | 'question' | 'default'; pageIds: string[]; lanes: LayoutLane[] };
+export type LayoutRegion = Box & { key: string; title: string; topicSource: 'manual' | 'group' | 'tag' | 'keyword' | 'question' | 'default'; pageIds: string[]; lanes: LayoutLane[] };
 export const CARD_WIDTH = 220;
 export const CARD_HEIGHT = 160; // Initial estimate; measured cards drive later expansion.
 const MARGIN = 32, CELL = 400;

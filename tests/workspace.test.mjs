@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { emptyWorkspace } from '../.test-build/src/types.js';
 import { closePages, removePages, undoRemoval, migrateWorkspace, retentionReasons } from '../.test-build/src/lifecycle.js';
 import { mutateWorkspace } from '../.test-build/src/workspace.js';
+import { researchTracks } from '../.test-build/src/research.js';
 import { parseBackup, exportBackup } from '../.test-build/src/backup.js';
 
 const page = (id, patch = {}) => ({ id, kind: 'page', title: id, url: `https://example.com/${id}`, position: { x: 0, y: 0 },
@@ -93,6 +94,21 @@ test('undo history is bounded and layout changes do not move manually placed pag
   const w = space(page('anchor', { manuallyPositioned: true, position: { x: 900, y: 100 } }));
   for (let i = 0; i < 25; i++) { w.pages[`p${i}`] = page(`p${i}`); removePages(w, [`p${i}`]); }
   assert.equal(w.undo.length, 20); mutateWorkspace(w, { type: 'workspace:organize' }); assert.deepEqual(w.pages.anchor.position, { x: 900, y: 100 });
+});
+
+test('deleting a topic removes every node in it and undo restores the whole topic', () => {
+  const w = space(page('a'), page('b', { openerNodeId: 'a' }));
+  mutateWorkspace(w, { type: 'workspace:resolve-layout' });
+  const ids = Object.values(w.pages).map((item) => item.drillId);
+  for (const id of ids) w.drills[id].topic = '城市研究';
+  mutateWorkspace(w, { type: 'group:create', memberIds: ['a', 'b'] });
+  mutateWorkspace(w, { type: 'relation:create', sourceId: 'a', targetId: 'b' });
+  const topic = researchTracks(w).find((track) => track.topic === '城市研究');
+  const result = mutateWorkspace(w, { type: 'topic:delete', key: topic.topicKey });
+  assert.equal(result.removedCount, 2); assert.equal(Object.keys(w.pages).length, 0); assert.equal(Object.keys(w.drills).length, 0);
+  assert.equal(Object.keys(w.groups).length, 0); assert.equal(Object.keys(w.relations).length, 0);
+  mutateWorkspace(w, { type: 'workspace:undo' });
+  assert.equal(Object.keys(w.pages).length, 2); assert.equal(Object.keys(w.drills).length, 1);
 });
 
 test('explicit closed cleanup protects each research signal and all open pages', () => {

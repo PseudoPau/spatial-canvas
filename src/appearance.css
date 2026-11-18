@@ -185,6 +185,8 @@
 .drill-actions select { max-width: 180px; }
 :root .research-app .page-card.is-closed { filter: saturate(.2); opacity: .72; }
 :root .research-app .page-card.is-closed:hover, :root .research-app .page-card.is-closed.is-selected { opacity: 1; filter: none; }
+:root .research-app .page-card.is-closed { border-style: dashed; }
+:root .research-app .page-card:not(.is-closed) { border-left: 2px solid var(--accent); }
 @media (max-width: 1000px) { .drill-focus { flex-direction: column; gap: 10px; padding: 12px 18px; }.drill-actions { max-width: none; justify-content: flex-start; }.drill-list { max-height: 210px; } }
 .topic-frame { width: 100%; height: 100%; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); border-radius: 18px; background: color-mix(in srgb, var(--surface) 88%, var(--accent-soft)); box-shadow: 0 6px 24px #00000006; pointer-events: none; }
 .topic-frame > .topic-drag-handle { height: 88px; padding: 16px 22px; display: flex; align-items: center; justify-content: space-between; gap: 20px; pointer-events: auto; cursor: grab; border-bottom: 1px solid var(--border); background: var(--accent-soft); border-radius: 18px 18px 0 0; box-sizing: border-box; }
@@ -216,6 +218,11 @@
 :root .topic-frame { border-radius: 10px; box-shadow: none; background: color-mix(in srgb, var(--surface) 94%, var(--accent-soft)); }
 :root .topic-frame > .topic-drag-handle { border-radius: 10px 10px 0 0; background: var(--surface); }
 :root .topic-actions button, :root .topic-assign { border: 0; background: transparent; padding-inline: 5px; }
+:root .topic-actions .topic-delete { color: var(--danger); }
+:root .topic-actions .topic-delete:hover { color: var(--danger); }
+:root .canvas-scope-note { color: var(--secondary); }
+:root .danger-solid { border-color: var(--danger); color: var(--danger); }
+:root .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 :root .topic-lane { border-radius: 6px; background: color-mix(in srgb, var(--surface) 72%, transparent); }
 :root .research-app .page-card { border-radius: 7px; box-shadow: var(--shadow); }
 :root .preview-badge { border-radius: 4px; }

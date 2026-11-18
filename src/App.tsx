@@ -24,6 +24,7 @@ import { researchTracks } from './research';
 import ResearchPanel from './ResearchPanel';
 import TopicFrame, { type TopicFrameData } from './TopicFrame';
 import TopicDialog from './TopicDialog';
+import TopicDeleteDialog from './TopicDeleteDialog';
 
 type FlowNode = Node<PageCardData | GroupCardData | TopicFrameData>;
 type Filter = 'all' | 'open' | 'saved' | 'starred' | 'closed' | `group:${string}`;
@@ -42,6 +43,7 @@ function CanvasApp() {
   const cardSizes = useRef<CardSizes>({});
   const layoutSaving = useRef(false);
   const [topicEditor, setTopicEditor] = useState<{ key?: string; drillId?: string; title: string }>();
+  const [topicDelete, setTopicDelete] = useState<{ key: string; title: string; count: number }>();
   const topicDrag = useRef<{ key: string; start: { x: number; y: number }; positions: Record<string, { x: number; y: number }> } | undefined>(undefined);
   const [selectedDrillId, setSelectedDrillId] = useState<string>();
   const [drillEditor, setDrillEditor] = useState<'new' | 'edit' | 'split' | 'delete'>();
@@ -166,7 +168,7 @@ function CanvasApp() {
     const term = query.trim().toLocaleLowerCase();
     return Object.values(workspace?.pages ?? {}).filter((page) => {
       if (selectedDrillId && page.drillId !== selectedDrillId) return false;
-      const inFilter = filter === 'all' || (filter === 'open' && page.status === 'open') ||
+      const inFilter = filter === 'all' ? (!!selectedDrillId || page.status === 'open') : (filter === 'open' && page.status === 'open') ||
         (filter === 'closed' && page.status === 'closed') || (filter === 'saved' && researched.has(page.id)) || (filter === 'starred' && isStarred(page)) ||
         (filter.startsWith('group:') && workspace?.groups[filter.slice(6)]?.memberIds.includes(page.id));
       return inFilter && (!term || `${page.title} ${page.url} ${page.note} ${page.tags.join(' ')}`.toLocaleLowerCase().includes(term));
@@ -227,6 +229,7 @@ function CanvasApp() {
           onAssign: (drillId: string, title: string) => setTopicEditor({ drillId, title }), onOpen: selectDrill,
           onArrange: (key: string) => { void topicOperation({ type: 'topic:organize', key, sizes: { ...cardSizes.current } }); },
           onNudge: (key: string, delta: { x: number; y: number }) => { void topicOperation({ type: 'topic:move', key, delta, sizes: { ...cardSizes.current } }); },
+          onDelete: (key: string, title: string, count: number) => setTopicDelete({ key, title, count }),
         }, draggable: true, dragHandle: '.topic-drag-handle', selectable: false, focusable: false, connectable: false,
         style: { width: region.width, height: region.height, zIndex: -4, pointerEvents: 'none' as const },
       }));
@@ -298,7 +301,7 @@ function CanvasApp() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (appearanceOpen || drillEditor || researchOpen || topicEditor) return;
+      if (appearanceOpen || drillEditor || researchOpen || topicEditor || topicDelete) return;
       const target = event.target as HTMLElement;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); searchRef.current?.focus(); return; }
       if (target.closest('input, textarea, select, [contenteditable="true"]') || helpOpen || sessionFormOpen || cleanupPreset) return;
@@ -319,7 +322,7 @@ function CanvasApp() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [act, undo, visibleIds, selectedPageIds, selectedGroupIds, selectedRelationId, createGroup, deletePages, ungroup, fit, helpOpen, sessionFormOpen, cleanupPreset, appearanceOpen, drillEditor, researchOpen, topicEditor]);
+  }, [act, undo, visibleIds, selectedPageIds, selectedGroupIds, selectedRelationId, createGroup, deletePages, ungroup, fit, helpOpen, sessionFormOpen, cleanupPreset, appearanceOpen, drillEditor, researchOpen, topicEditor, topicDelete]);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(undefined);
@@ -350,10 +353,10 @@ function CanvasApp() {
   if (!workspace) return <div className="loading"><span className="logo-mark">S</span><p>{loadError || '正在恢复你的研究空间…'}</p>{loadError && <button className="primary" onClick={() => location.reload()}>重新加载</button>}</div>;
   const pages = Object.values(workspace.pages);
   const scopePages = selectedDrillId ? pages.filter((page) => page.drillId === selectedDrillId) : pages;
-  const counts = { all: scopePages.length, open: scopePages.filter((page) => page.status === 'open').length, saved: scopePages.filter((page) => researched.has(page.id)).length, starred: scopePages.filter(isStarred).length, closed: scopePages.filter((page) => page.status === 'closed').length };
+  const counts = { all: selectedDrillId ? scopePages.length : scopePages.filter((page) => page.status === 'open').length, open: scopePages.filter((page) => page.status === 'open').length, saved: scopePages.filter((page) => researched.has(page.id)).length, starred: scopePages.filter(isStarred).length, closed: scopePages.filter((page) => page.status === 'closed').length };
   const lastSelected = selection[selection.length - 1];
   const selectedEntity = workspace.pages[lastSelected] ? { kind: 'page' as const, value: workspace.pages[lastSelected] } : workspace.groups[lastSelected] ? { kind: 'group' as const, value: workspace.groups[lastSelected] } : undefined;
-  const activeTitle = filter.startsWith('group:') ? workspace.groups[filter.slice(6)]?.title : ({ all: '探索画布', open: '正在浏览', saved: '已整理', starred: '主动保留', closed: '已收起' } as Record<string, string>)[filter];
+  const activeTitle = filter.startsWith('group:') ? workspace.groups[filter.slice(6)]?.title : ({ all: '当前浏览', open: '全部打开', saved: '已整理', starred: '主动保留', closed: '已收起' } as Record<string, string>)[filter];
   const menuPage = menu && workspace.pages[menu.id];
   const selectedDrill = selectedDrillId ? workspace.drills[selectedDrillId] : undefined;
 
@@ -363,7 +366,7 @@ function CanvasApp() {
       {!isExtension && <div className="preview-badge">交互预览 <span>本地自动保存</span></div>}
       <DrillNavigation workspace={workspace} selected={selectedDrillId} onSelect={selectDrill} onCreate={() => setDrillEditor('new')} />
       <span className="nav-section-title">网页筛选</span>
-      <nav className="filter-list">{([['all', '◈', '探索画布'], ['open', '◉', '正在浏览'], ['saved', '◆', '已整理'], ['starred', '☆', '主动保留'], ['closed', '◷', '已收起']] as const).map(([key, icon, label]) =>
+      <nav className="filter-list">{([['all', '◈', '当前浏览'], ['open', '◉', '全部打开'], ['saved', '◆', '已整理'], ['starred', '☆', '主动保留'], ['closed', '◷', '已收起']] as const).map(([key, icon, label]) =>
         <button key={key} className={filter === key ? 'active' : ''} onClick={() => { setFilter(key); setInspectorDismissed(true); }}><span>{icon}</span>{label}<small>{counts[key]}</small></button>)}</nav>
       <div className="nav-section-heading"><span className="nav-section-title">手动分组</span><button title="将选中网页组成一组" aria-label="创建分组" disabled={!selectedPageIds.length} onClick={createGroup}>+</button></div>
       <div className="group-nav">{Object.values(workspace.groups).map((group) => <button key={group.id} className={filter === `group:${group.id}` ? 'active' : ''} onClick={() => { setFilter(`group:${group.id}`); setQuery(''); setInspectorDismissed(true); }}><span>▧</span><span>{group.title}</span><small>{group.memberIds.length}</small></button>)}
@@ -383,7 +386,7 @@ function CanvasApp() {
         <button className="secondary cleanup-open" onClick={() => setCleanupPreset('safe')}>清理画布</button>
         <button className="primary" disabled={!scopePages.length} onClick={() => setSessionFormOpen(true)}>保存会话</button>
       </header>
-      <div className="canvas-subbar"><div><span>{visiblePages.length} 个网页</span><i /> <span>实线：打开路径</span><span className="manual-key">┄ 手动关联</span></div><div>
+      <div className="canvas-subbar"><div><span>{visiblePages.length} 个网页</span><i /> <span>{filter === 'closed' ? '灰色虚线：已收起' : '实线：打开路径'}</span><span className="manual-key">┄ 手动关联</span>{filter === 'all' && !selectedDrillId && <span className="canvas-scope-note">已收起内容在左侧单独查看</span>}</div><div>
         {filter === 'closed' && <button onClick={() => setCleanupPreset('view')}>清理当前结果…</button>}
         <button className={relationMode ? 'active' : ''} onClick={() => { setRelationMode((value) => !value); setRelationSourceId(undefined); }}>{relationMode ? '取消关联' : '↗ 关联网页'}</button>
         <button onClick={() => setResearchOpen(true)}>研究结构</button>
@@ -454,15 +457,15 @@ function CanvasApp() {
           {appearance.minimap && pages.length > 10 && <MiniMap pannable zoomable nodeColor={(node) => node.type === 'topic' ? 'transparent' : node.type === 'group' ? 'var(--accent-soft)' : 'var(--accent)'} maskColor="var(--minimap-mask)" />}
         </ReactFlow>
         {relationMode && <div className="mode-banner">{relationSourceId ? '再点击一个网页，建立关联' : '点击作为起点的网页'}<button onClick={() => { setRelationMode(false); setRelationSourceId(undefined); }}>取消</button></div>}
-        {!visiblePages.length && <div className="empty-state"><div className="empty-orbit"><span /></div><h2>{selectedDrill && !scopePages.length ? '问题已留下，开始寻找线索' : scopePages.length ? '这里还没有匹配的网页' : '从一个问题，走向新的线索'}</h2><p>{scopePages.length ? '试试其他关键词，或清除网页筛选。' : selectedDrill ? '从浏览器地址栏打开网址或搜索问题。需要继续这个问题时，点击“接入下一次探索”。' : '打开网页，探索路径会自动出现。关闭后暂存，随时回来继续。'}</p>{scopePages.length > 0 && <button className="secondary" onClick={() => { setFilter('all'); setQuery(''); }}>查看全部网页</button>}</div>}
+        {!visiblePages.length && <div className="empty-state"><div className="empty-orbit"><span /></div><h2>{selectedDrill && !scopePages.length ? '问题已留下，开始寻找线索' : scopePages.length ? '这里还没有匹配的网页' : '从一个问题，走向新的线索'}</h2><p>{filter === 'all' && !selectedDrillId && scopePages.some((page) => page.status === 'closed') ? '当前画布只展示正在浏览的网页；已收起的路径在左侧单独查看。' : scopePages.length ? '试试其他关键词，或清除网页筛选。' : selectedDrill ? '从浏览器地址栏打开网址或搜索问题。需要继续这个问题时，点击“接入下一次探索”。' : '打开网页，探索路径会自动出现。关闭后暂存，随时回来继续。'}</p>{scopePages.length > 0 && <button className="secondary" onClick={() => { setFilter(filter === 'all' ? 'closed' : 'all'); setQuery(''); }}>{filter === 'all' ? '查看已收起' : '查看当前浏览'}</button>}</div>}
         {(query || filter !== 'all') && visiblePages.length > 0 && <ResultsPanel key={`${filter}:${query}`} pages={visiblePages}
           selection={selection} searching={!!query} onFit={() => fit()} onFocus={focusCard} onSelect={toggleSelection} />}
         {selectedRelationId && <div className="edge-actions"><span>手动关联</span><button className="secondary danger" onClick={() => { void act({ type: 'relation:delete', id: selectedRelationId }, '关联已移除。'); setSelectedRelationId(undefined); }}>移除连线</button></div>}
         {(selectedPageIds.length > 0 || selectedGroupIds.length > 0) && <div className="selection-bar" role="toolbar" aria-label="批量操作">
-          <span>已选 {selectedPageIds.length || selectedGroupIds.length} 项</span>
+          <span>已选 {selectedPageIds.length + selectedGroupIds.length} 项</span>
           {selectedPageIds.length > 0 && <><button onClick={() => savePages(selectedPageIds, true)}>☆ 保留</button><button onClick={() => void reopenMany(selectedPageIds)} disabled={busy}>↗ 打开</button><button onClick={() => closePages(selectedPageIds)}>收起</button><button onClick={createGroup}>▧ 分组</button><button onClick={() => void copyLinks(selectedPageIds)}>复制链接</button>
           {selectedPageIds.length > 1 && <select aria-label="对齐选中卡片" value="" onChange={(event) => void act({ type: 'pages:align', ids: selectedPageIds, mode: event.target.value as AlignMode })}><option value="" disabled>对齐…</option><option value="left">左对齐</option><option value="center">水平居中</option><option value="right">右对齐</option><option value="top">顶部对齐</option><option value="middle">垂直居中</option><option value="bottom">底部对齐</option><option value="distribute-horizontal">水平分布</option><option value="distribute-vertical">垂直分布</option></select>}
-          <button className="danger" onClick={() => deletePages(selectedPageIds)}>移除</button></>}
+          <button className="danger" onClick={() => deletePages(selectedPageIds)}>移除选中节点</button></>}
           {selectedPageIds.length > 0 && <button onClick={() => setCleanupPreset('selection')}>清理选中项…</button>}
           {selectedPageIds.length === 1 && <button onClick={() => setDrillEditor('split')}>分支独立探索</button>}
           {selectedGroupIds.length > 0 && <button onClick={() => selectedGroupIds.forEach(ungroup)}>解散分组</button>}
@@ -491,6 +494,7 @@ function CanvasApp() {
     }} />}
     {researchOpen && <ResearchPanel tracks={selectedDrillId ? tracks.filter((track) => track.id === selectedDrillId) : tracks} workspace={workspace} onClose={() => setResearchOpen(false)} onSelect={selectDrill} onEdit={(id) => { selectDrill(id); setDrillEditor('edit'); }} onArchive={(id) => act({ type: 'drill:update', id, archived: true }, '已归档，问题、证据和路径仍保留。')} onOrganize={organize} />}
     {topicEditor && <TopicDialog title={topicEditor.title} assigning={!!topicEditor.drillId} options={tracks.map((track) => track.topic)} onClose={() => setTopicEditor(undefined)} onSave={(title) => topicOperation(topicEditor.drillId ? { type: 'drill:topic', id: topicEditor.drillId, title, sizes: { ...cardSizes.current } } : { type: 'topic:rename', key: topicEditor.key!, title, sizes: { ...cardSizes.current } })} />}
+    {topicDelete && <TopicDeleteDialog title={topicDelete.title} count={topicDelete.count} onClose={() => setTopicDelete(undefined)} onConfirm={async () => { const response = await topicOperation({ type: 'topic:delete', key: topicDelete.key }); if (response.ok && selectedDrillId && tracks.some((track) => track.topicKey === topicDelete.key && track.id === selectedDrillId)) selectDrill(undefined); return response; }} />}
     {appearanceOpen && <AppearanceDialog value={appearance} onChange={updateAppearance} onClose={() => setAppearanceOpen(false)} saveError={appearanceError} />}
     {cleanupPreset && <CleanupDialog workspace={workspace} initialPreset={cleanupPreset} viewIds={[...visibleIds]} selectionIds={selectedPageIds}
       onClose={() => setCleanupPreset(undefined)} onRun={runCleanup} onExport={download} />}

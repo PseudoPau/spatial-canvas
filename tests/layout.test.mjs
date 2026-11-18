@@ -130,3 +130,11 @@ test('topic edits are explicit, visible, and reversible with layout undo', () =>
   mutateWorkspace(persisted, { type: 'workspace:undo-layout' });
   assert.equal(researchTracks(persisted).find((item) => item.pages.some((p) => p.id === 'a')).topicSource, 'tag');
 });
+
+test('shared page keywords create explainable automatic topic clusters', () => {
+  const w = space(page('a', { title: '城市夜间温度变化' }), page('b', { title: '城市热环境与绿地' }));
+  const tracks = researchTracks(w);
+  assert.equal(new Set(tracks.map((track) => track.topicKey)).size, 1);
+  assert.equal(tracks[0].topicSource, 'keyword');
+  assert.equal(tracks[0].topic, '城市');
+});

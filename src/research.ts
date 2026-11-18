@@ -1,6 +1,20 @@
 import type { PageNode, Workspace } from './types';
 
-export type ResearchTrack = { id: string; title: string; topic: string; topicKey: string; topicSource: 'manual' | 'group' | 'tag' | 'question' | 'default'; pages: PageNode[]; roots: number; branches: number; sources: number; evidence: number; open: number; suggestions: string[]; canArchive: boolean };
+export type ResearchTrack = { id: string; title: string; topic: string; topicKey: string; topicSource: 'manual' | 'group' | 'tag' | 'keyword' | 'question' | 'default'; pages: PageNode[]; roots: number; branches: number; sources: number; evidence: number; open: number; suggestions: string[]; canArchive: boolean };
+
+const keywordStopwords = new Set(['网页', '页面', '研究', '问题', '方法', '数据', '关于', '如何', '为什么', '什么', '了解', '进行', '相关', '一个', '这个', '以及', '可以', '是否', 'the', 'and', 'for', 'with', 'from', 'about', 'research', 'study']);
+function keywordTokens(text: string): string[] {
+  const tokens: string[] = [];
+  for (const chunk of text.match(/[\u4e00-\u9fff]{2,}|[A-Za-z][A-Za-z0-9_-]{2,}/g) ?? []) {
+    if (/^[A-Za-z]/.test(chunk)) { const token = chunk.toLocaleLowerCase(); if (!keywordStopwords.has(token)) tokens.push(token); continue; }
+    if (chunk.length <= 8 && !keywordStopwords.has(chunk)) tokens.push(chunk);
+    for (let size = 2; size <= 4; size++) for (let index = 0; index + size <= chunk.length; index++) {
+      const token = chunk.slice(index, index + size);
+      if (!keywordStopwords.has(token)) tokens.push(token);
+    }
+  }
+  return [...new Set(tokens)];
+}
 export function researchTracks(workspace: Workspace): ResearchTrack[] {
   const pagesByDrill = new Map<string, PageNode[]>();
   const groupByPage = new Map<string, string>();
@@ -9,7 +23,16 @@ export function researchTracks(workspace: Workspace): ResearchTrack[] {
     const id = page.drillId ?? page.id;
     const list = pagesByDrill.get(id) ?? []; list.push(page); pagesByDrill.set(id, list);
   }
-  return Object.values(workspace.drills).map((drill) => {
+  const drills = Object.values(workspace.drills);
+  const keywordDrills = new Map<string, Set<string>>();
+  const drillTokens = new Map<string, string[]>();
+  for (const drill of drills) {
+    const pages = pagesByDrill.get(drill.id) ?? [];
+    const tokens = keywordTokens(pages.map((page) => page.title).join(' '));
+    drillTokens.set(drill.id, tokens);
+    for (const token of tokens) { const ids = keywordDrills.get(token) ?? new Set<string>(); ids.add(drill.id); keywordDrills.set(token, ids); }
+  }
+  return drills.map((drill) => {
     const pages = pagesByDrill.get(drill.id) ?? [], labels = new Map<string, number>();
     const children = new Map<string, number>(), hosts = new Set<string>();
     let roots = 0, evidence = 0, open = 0;
@@ -24,11 +47,14 @@ export function researchTracks(workspace: Workspace): ResearchTrack[] {
     const root = pages.find((page) => !page.openerNodeId || workspace.pages[page.openerNodeId]?.drillId !== drill.id) ?? pages[0];
     const title = drill.question.trim() || (root?.title ? `待命名 · ${root.title}` : '待命名探索');
     const label = [...labels].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
-    const topicSource = drill.topic?.trim() ? 'manual' : label ? (pages.some((page) => groupByPage.get(page.id) === label) ? 'group' : 'tag') : drill.question.trim() ? 'question' : 'default';
-    const topic = drill.topic?.trim() || label || drill.question.trim() || '待整理主题';
+    const keyword = [...(drillTokens.get(drill.id) ?? [])]
+      .filter((token) => (keywordDrills.get(token)?.size ?? 0) > 1)
+      .sort((a, b) => (keywordDrills.get(b)?.size ?? 0) - (keywordDrills.get(a)?.size ?? 0) || b.length - a.length || a.localeCompare(b))[0];
+    const topicSource = drill.topic?.trim() ? 'manual' : label ? (pages.some((page) => groupByPage.get(page.id) === label) ? 'group' : 'tag') : keyword ? 'keyword' : drill.question.trim() ? 'question' : 'default';
+    const topic = drill.topic?.trim() || label || keyword || drill.question.trim() || '待整理主题';
     // Shared explicit labels can cluster separate questions without merging their histories.
     const explicit = drill.topic?.trim() || label;
-    const topicKey = explicit ? `label:${explicit.toLocaleLowerCase()}` : `question:${drill.id}`;
+    const topicKey = explicit ? `label:${explicit.toLocaleLowerCase()}` : keyword ? `keyword:${keyword.toLocaleLowerCase()}` : `question:${drill.id}`;
     const branches = [...children.values()].filter((count) => count > 1).length;
     const suggestions: string[] = [];
     if (!drill.question.trim()) suggestions.push('给这条探索补一个起始问题，明确要回答什么。');

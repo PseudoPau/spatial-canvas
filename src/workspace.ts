@@ -218,6 +218,16 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
       for (const page of Object.values(workspace.pages)) page.position = positions[page.id];
       fitGroupsToMembers(workspace); break;
     }
+    case 'topic:delete': {
+      const tracks = researchTracks(workspace).filter((track) => track.topicKey === request.key);
+      const pageIds = [...new Set(tracks.flatMap((track) => track.pages.map((page) => page.id)))];
+      const drillIds = tracks.map((track) => track.id).filter((id) => !!workspace.drills[id]);
+      if (!pageIds.length && !drillIds.length) return { ok: false, error: '这个主题已不存在，请重新选择。' };
+      removePages(workspace, pageIds);
+      for (const id of drillIds) delete workspace.drills[id];
+      if (drillIds.includes(workspace.pendingDrillId ?? '')) delete workspace.pendingDrillId;
+      return { ok: true, removedCount: pageIds.length };
+    }
     case 'session:save': {
       const id = `session_${crypto.randomUUID()}`;
       const ids = new Set(request.ids ?? Object.keys(workspace.pages));
