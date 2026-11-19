@@ -21,7 +21,7 @@ import DrillDialog from './DrillDialog';
 import { drillTitle, drillState } from './drills';
 import { layoutRegions, resolveHierarchy, topicLayout, workspaceForLayout, type CardSizes } from './layout';
 import { researchTracks } from './research';
-import ResearchPanel from './ResearchPanel';
+import ResearchPanel, { type DraftPatch } from './ResearchPanel';
 import TopicFrame, { type TopicFrameData } from './TopicFrame';
 import TopicDialog from './TopicDialog';
 import TopicDeleteDialog from './TopicDeleteDialog';
@@ -101,6 +101,25 @@ function CanvasApp() {
     else if (message) flash(message);
     return response.ok;
   }, [send, flash]);
+
+  const applyDraft = useCallback(async (id: string, patch: DraftPatch) => {
+    const current = workspaceRef.current?.drills[id];
+    if (!current) return false;
+    if (patch.title !== undefined && patch.title !== current.question) {
+      if (!await act({ type: 'drill:update', id, question: patch.title }, '已应用建议标题。')) return false;
+    }
+    if (patch.summary !== undefined && patch.summary !== current.summary) {
+      if (!await act({ type: 'drill:update', id, summary: patch.summary }, '已应用路径摘要。')) return false;
+    }
+    if (patch.topic !== undefined && patch.topic !== (current.topic ?? '')) {
+      const response = await send({ type: 'drill:topic', id, title: patch.topic });
+      if (!response.ok) { flash(response.error); return false; }
+    }
+    const latest = await send({ type: 'workspace:get' });
+    if (latest.ok && latest.workspace) installWorkspace(migrateWorkspace(latest.workspace));
+    flash('整理建议已应用，可继续编辑或撤销。');
+    return true;
+  }, [act, send, installWorkspace, flash]);
 
   useEffect(() => {
     if (!isExtension) {
@@ -497,7 +516,7 @@ function CanvasApp() {
       if (response.ok) { const latest = await send({ type: 'workspace:get' }); if (latest.ok && latest.workspace) installWorkspace(migrateWorkspace(latest.workspace)); }
       return response;
     }} />}
-    {researchOpen && <ResearchPanel tracks={selectedDrillId ? tracks.filter((track) => track.id === selectedDrillId) : tracks} workspace={workspace} onClose={() => setResearchOpen(false)} onSelect={selectDrill} onEdit={(id) => { selectDrill(id); setDrillEditor('edit'); }} onArchive={(id) => act({ type: 'drill:update', id, archived: true }, '已归档，问题、证据和路径仍保留。')} onOrganize={organize} />}
+    {researchOpen && <ResearchPanel tracks={selectedDrillId ? tracks.filter((track) => track.id === selectedDrillId) : tracks} workspace={workspace} onClose={() => setResearchOpen(false)} onSelect={selectDrill} onEdit={(id) => { selectDrill(id); setDrillEditor('edit'); }} onArchive={(id) => act({ type: 'drill:update', id, archived: true }, '已归档，问题、证据和路径仍保留。')} onOrganize={organize} onApplyDraft={applyDraft} />}
     {topicEditor && <TopicDialog title={topicEditor.title} assigning={!!topicEditor.drillId} options={tracks.map((track) => track.topic)} onClose={() => setTopicEditor(undefined)} onSave={(title) => topicOperation(topicEditor.drillId ? { type: 'drill:topic', id: topicEditor.drillId, title, sizes: { ...cardSizes.current } } : { type: 'topic:rename', key: topicEditor.key!, title, sizes: { ...cardSizes.current } })} />}
     {topicDelete && <TopicDeleteDialog title={topicDelete.title} count={topicDelete.count} onClose={() => setTopicDelete(undefined)} onConfirm={async () => { const response = await topicOperation({ type: 'topic:delete', key: topicDelete.key }); if (response.ok && selectedDrillId && tracks.some((track) => track.topicKey === topicDelete.key && track.id === selectedDrillId)) selectDrill(undefined); return response; }} />}
     {appearanceOpen && <AppearanceDialog value={appearance} onChange={updateAppearance} onClose={() => setAppearanceOpen(false)} saveError={appearanceError} />}

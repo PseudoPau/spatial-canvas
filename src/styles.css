@@ -349,6 +349,19 @@ button:disabled { cursor: default; opacity: .4; }
 .cleanup-settings > .cleanup-check { display: grid; grid-template-columns: 16px 1fr; align-items: start; gap: 2px 7px; }
 .cleanup-check input { margin: 1px 0 0; }
 .cleanup-check span { grid-column: 2; color: #799681; font-size: calc(10px * var(--font-scale, 1)); line-height: 1.6; }
+.ai-draft { margin-top: 14px; padding: 14px; border: 1px solid var(--border, #344d40); border-radius: 8px; background: var(--surface, #192b20); }
+.ai-draft-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.ai-draft-heading small, .ai-draft-heading strong { display: block; }
+.ai-draft-heading small { color: var(--muted, #799681); font-size: 11px; }
+.ai-draft-heading strong { margin-top: 4px; font-size: 14px; }
+.ai-draft-heading button { border: 0; background: transparent; color: var(--muted, #799681); font-size: 18px; }
+.ai-draft > p { color: var(--muted, #799681); font-size: 11px; line-height: 1.6; }
+.ai-draft label { display: block; margin-top: 12px; color: var(--muted, #799681); font-size: 11px; }
+.ai-diff { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 7px; margin-top: 6px; }
+.ai-diff mark { min-width: 0; padding: 7px 8px; border-radius: 4px; color: var(--text, #e5eee7); background: #8d6d24; line-height: 1.5; overflow-wrap: anywhere; }
+.ai-diff input, .ai-diff textarea { min-width: 0; width: 100%; border: 1px solid var(--border, #344d40); border-radius: 5px; padding: 7px 8px; color: var(--text, #e5eee7); background: var(--input, #101e17); font: inherit; }
+.ai-diff b { color: var(--muted, #799681); }
+.ai-draft-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .cleanup-summary { border-radius: 7px; background: #233a2d; padding: 12px; display: grid; gap: 5px; }
 .cleanup-summary strong { font-size: calc(14px * var(--font-scale, 1)); color: #d0e3cc; }
 .cleanup-summary span { font-size: calc(10px * var(--font-scale, 1)); color: #94b09b; line-height: 1.6; }

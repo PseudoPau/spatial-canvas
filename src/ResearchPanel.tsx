@@ -2,12 +2,24 @@ import { useEffect, useRef, useState } from 'react';
 import type { ResearchTrack } from './research';
 import type { Workspace } from './types';
 
-export default function ResearchPanel({ tracks, workspace, onClose, onSelect, onEdit, onArchive, onOrganize }: {
+export type DraftPatch = { title?: string; topic?: string; summary?: string };
+
+function localDraft(track: ResearchTrack, workspace: Workspace): DraftPatch {
+  const drill = workspace.drills[track.id];
+  return {
+    title: track.title.startsWith('待命名') ? `${track.topic}：研究路径` : track.title,
+    topic: track.topic,
+    summary: drill?.summary?.trim() || (track.pages.length ? `这条路径包含 ${track.pages.length} 个步骤、${track.branches} 处分叉和 ${track.sources} 个网站，可继续比较分支证据并整理阶段结论。` : '资料还不足以生成路径摘要。'),
+  };
+}
+
+export default function ResearchPanel({ tracks, workspace, onClose, onSelect, onEdit, onArchive, onOrganize, onApplyDraft }: {
   tracks: ResearchTrack[]; workspace: Workspace; onClose: () => void; onSelect: (id: string) => void;
-  onEdit: (id: string) => void; onArchive: (id: string) => Promise<boolean>; onOrganize: (includeManual: boolean) => Promise<void>;
+  onEdit: (id: string) => void; onArchive: (id: string) => Promise<boolean>; onOrganize: (includeManual: boolean) => Promise<void>; onApplyDraft: (id: string, patch: DraftPatch) => Promise<boolean>;
 }) {
   const panel = useRef<HTMLElement>(null), [includeManual, setIncludeManual] = useState(false), [busy, setBusy] = useState(false);
   const [limit, setLimit] = useState(20), [query, setQuery] = useState('');
+  const [draftId, setDraftId] = useState<string>(), [draft, setDraft] = useState<DraftPatch>();
   useEffect(() => { const previous = document.activeElement as HTMLElement | null; panel.current?.querySelector('button')?.focus(); return () => previous?.focus(); }, []);
   const matching = tracks.filter((track) => `${track.title} ${track.topic}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   return <div className="modal-backdrop" onClick={() => { if (!busy) onClose(); }}><section className="dialog research-panel" ref={panel} role="dialog" aria-modal="true" aria-labelledby="research-panel-title" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
@@ -29,7 +41,8 @@ export default function ResearchPanel({ tracks, workspace, onClose, onSelect, on
       {workspace.drills[track.id]?.summary && <blockquote>{workspace.drills[track.id].summary}</blockquote>}
       <ul>{track.suggestions.map((suggestion) => <li key={suggestion}>{suggestion}</li>)}</ul>
       {!track.suggestions.length && <p>当前没有额外的结构建议，可以继续补充证据或复盘结论。</p>}
-      <div className="research-track-actions"><button disabled={busy} onClick={() => { onEdit(track.id); onClose(); }}>编辑问题与结论</button>{track.canArchive && <button disabled={busy} onClick={() => { setBusy(true); void onArchive(track.id).finally(() => setBusy(false)); }}>采纳建议：归档</button>}</div>
+      <div className="research-track-actions"><button disabled={busy} onClick={() => { onEdit(track.id); onClose(); }}>编辑问题与结论</button><button disabled={busy} onClick={() => { setDraftId(track.id); setDraft(localDraft(track, workspace)); }}>整理建议</button>{track.canArchive && <button disabled={busy} onClick={() => { setBusy(true); void onArchive(track.id).finally(() => setBusy(false)); }}>采纳建议：归档</button>}</div>
+      {draftId === track.id && draft && <section className="ai-draft" aria-label="整理建议"><div className="ai-draft-heading"><div><small>本地建议 · 未调用模型</small><strong>整理草案</strong></div><button onClick={() => setDraftId(undefined)} aria-label="关闭整理建议">×</button></div><p>只修改标题、主题和路径摘要，不改变浏览路径、网页笔记或清理保护。</p><label><span>标题</span><div className="ai-diff"><mark>{track.title || '尚未填写'}</mark><b>→</b><input value={draft.title ?? ''} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></div></label><label><span>主题</span><div className="ai-diff"><mark>{track.topic || '未归类'}</mark><b>→</b><input value={draft.topic ?? ''} onChange={(event) => setDraft({ ...draft, topic: event.target.value })} /></div></label><label><span>摘要</span><div className="ai-diff"><mark>{workspace.drills[track.id]?.summary || '尚未填写'}</mark><b>→</b><textarea value={draft.summary ?? ''} rows={3} onChange={(event) => setDraft({ ...draft, summary: event.target.value })} /></div></label><div className="ai-draft-actions"><button onClick={() => setDraft(localDraft(track, workspace))}>恢复建议</button><button className="primary" disabled={busy} onClick={() => { setBusy(true); void onApplyDraft(track.id, draft).then((ok) => { if (ok) setDraftId(undefined); }).finally(() => setBusy(false)); }}>{busy ? '正在应用…' : '应用整理'}</button></div></section>}
     </article>)}</div>
     {!matching.length && <p>还没有匹配的问题。先从一次浏览探索开始。</p>}
     {matching.length > limit && <button className="secondary wide" onClick={() => setLimit(limit + 20)}>再显示 20 条 · 共 {matching.length} 条</button>}
