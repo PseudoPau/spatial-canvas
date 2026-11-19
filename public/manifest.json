@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "Edge Spatial Canvas",
-  "description": "在空间画布上探索网页、整理线索、保存和恢复研究会话。",
+  "name": "Spatial Canvas",
+  "description": "记下你围绕一个问题的浏览路径：从哪里开始，怎样跳转，在哪里分支。关掉的页面留在路径上，随时回来继续。",
   "version": "0.9.1",
   "permissions": ["tabs", "storage", "webNavigation"],
   "background": {
