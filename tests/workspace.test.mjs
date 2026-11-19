@@ -8,7 +8,12 @@ import { parseBackup, exportBackup } from '../.test-build/src/backup.js';
 
 const page = (id, patch = {}) => ({ id, kind: 'page', title: id, url: `https://example.com/${id}`, position: { x: 0, y: 0 },
   manuallyPositioned: false, saved: false, status: 'open', tabId: 1, note: '', tags: [], createdAt: 1, updatedAt: 1, ...patch });
-const space = (...pages) => ({ ...emptyWorkspace(), pages: Object.fromEntries(pages.map((item) => [item.id, item])) });
+const space = (...pages) => ({ ...emptyWorkspace('granted'), pages: Object.fromEntries(pages.map((item) => [item.id, item])) });
+
+test('legacy workspaces require recording consent before new capture', () => {
+  const migrated = migrateWorkspace({ version: 6, pages: {}, drills: {}, topics: {}, tabTrails: {}, groups: {}, relations: {}, undo: [], sessions: {}, excludedTabs: {} });
+  assert.equal(migrated.recording.consent, 'pending');
+});
 
 test('closing a temporary page parks the step; explicit removal remains undoable', () => {
   const w = space(page('a'));
@@ -185,7 +190,7 @@ test('v6 keeps new automatic topic suggestions unpersisted and migration freezes
 });
 
 test('deleting a topic with an empty exploration is undoable', () => {
-  const w = emptyWorkspace();
+  const w = emptyWorkspace('granted');
   const created = mutateWorkspace(w, { type: 'drill:create', question: '没有网页的探索' });
   mutateWorkspace(w, { type: 'drill:topic', id: created.drillId, title: '待整理主题' });
   const topic = researchTracks(w).find((track) => track.id === created.drillId);

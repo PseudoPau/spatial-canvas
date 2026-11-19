@@ -4,11 +4,16 @@ import { emptyWorkspace, STORAGE_KEY } from '../.test-build/src/types.js';
 import { cleanupExtension } from '../.test-build/src/cleanupClient.js';
 import { planCleanup } from '../.test-build/src/cleanup.js';
 import { researchTracks } from '../.test-build/src/research.js';
+import { recordNavigation } from '../.test-build/src/navigation.js';
 
 const event = () => { const callbacks = []; return { addListener(fn) { callbacks.push(fn); }, emit(...args) { for (const callback of callbacks) callback(...args); }, callbacks }; };
 let moduleId = 0;
-async function setup(initialTabs = [], initialWorkspace = emptyWorkspace(), navigation = false) {
+async function setup(initialTabs = [], initialWorkspace = emptyWorkspace('granted'), navigation = false) {
   const tabs = new Map(initialTabs.map((tab) => [tab.id, { windowId: 1, active: false, title: tab.url, ...tab }]));
+  // Existing behavior tests start after real navigation, not by backfilling an untracked startup.
+  if (initialWorkspace.recording.consent === 'granted' && !Object.keys(initialWorkspace.pages).length && !Object.keys(initialWorkspace.tabTrails).length && !Object.keys(initialWorkspace.excludedTabs).length) {
+    for (const tab of tabs.values()) recordNavigation(initialWorkspace, tab, { url: tab.url ?? '', transitionType: 'typed' });
+  }
   let data = { [STORAGE_KEY]: structuredClone(initialWorkspace) };
   let nextTab = 1000;
   const failureIds = new Set();
@@ -131,7 +136,7 @@ test('cleanup refuses a stale preview before closing tabs or deleting records', 
   assert.equal(h.tabs.size, 1); assert.equal((await h.state()).pages[id].note, 'New evidence');
 });
 test('pause records no new URLs and resumed navigation begins without an invented source', async () => {
-  const h = await setup([{ id: 1, url: 'https://a.test/' }], emptyWorkspace(), true);
+  const h = await setup([{ id: 1, url: 'https://a.test/' }], emptyWorkspace('granted'), true);
   const first = Object.values((await h.state()).pages)[0];
   assert.equal((await h.request({ type: 'recording:update', patch: { paused: true } })).ok, true);
   h.tabs.get(1).url = 'https://private.test/secret';
@@ -147,8 +152,75 @@ test('pause records no new URLs and resumed navigation begins without an invente
   assert.equal(w.pages[first.id].status, 'closed');
   assert.equal(JSON.stringify(w).includes('private.test'), false);
 });
+
+test('pending recording consent does not capture existing tabs until the user opts in', async () => {
+  const initial = emptyWorkspace('granted'); initial.recording = { paused: false, excludedDomains: [], consent: 'pending' };
+  const h = await setup([{ id: 1, url: 'https://before-consent.test/' }], initial, true);
+  assert.equal(Object.keys((await h.state()).pages).length, 0);
+  const granted = await h.request({ type: 'recording:update', patch: { consent: 'granted', paused: false } });
+  assert.equal(granted.ok, true);
+  h.tabs.get(1).url = 'https://after-consent.test/';
+  h.chrome.webNavigation.onCommitted.emit({ frameId: 0, tabId: 1, url: 'https://after-consent.test/', documentId: 'consent-doc', transitionType: 'typed', transitionQualifiers: ['from_address_bar'] });
+  const pages = Object.values((await h.state()).pages);
+  assert.equal(pages.length, 1); assert.equal(pages[0].url, 'https://after-consent.test/');
+});
+
+test('declining recording keeps capture blocked and stores no URL marker', async () => {
+  const initial = emptyWorkspace('pending');
+  const h = await setup([{ id: 1, url: 'https://private-before-consent.test/' }], initial, false);
+  await h.request({ type: 'recording:update', patch: { consent: 'declined' } });
+  let state = await h.state();
+  assert.equal(state.recording.consent, 'declined'); assert.equal(state.recording.paused, true);
+  const blocked = await h.request({ type: 'recording:update', patch: { paused: false } });
+  assert.equal(blocked.ok, false);
+  h.tabs.get(1).url = 'https://still-private.test/'; h.chrome.tabs.onUpdated.emit(1);
+  state = await h.state(); assert.equal(Object.keys(state.pages).length, 0);
+  assert.equal(Object.values(state.tabTrails).every((trail) => !trail.interruptedUrlHash), true);
+});
+
+test('granting recording does not backfill tabs that were open before consent after restart', async () => {
+  const h = await setup([{ id: 1, url: 'https://opened-before-consent.test/' }], emptyWorkspace('pending'));
+  await h.request({ type: 'recording:update', patch: { consent: 'granted', paused: false } });
+  h.chrome.runtime.onStartup.emit();
+  assert.equal(Object.keys((await h.state()).pages).length, 0);
+  h.tabs.get(1).url = 'https://opened-after-consent.test/'; h.chrome.tabs.onUpdated.emit(1);
+  assert.equal(Object.keys((await h.state()).pages).length, 1);
+});
+
+test('worker bootstrap before startup remaps consent barriers and ignores restored reloads', async () => {
+  const before = await setup([{ id: 1, url: 'https://untouched.test/' }], emptyWorkspace('pending'), true);
+  await before.request({ type: 'recording:update', patch: { consent: 'granted', paused: false } });
+  const persisted = await before.state();
+  const restored = await setup([{ id: 201, url: 'https://untouched.test/' }], persisted, true);
+  assert.equal(Object.keys((await restored.state()).pages).length, 0);
+  restored.chrome.webNavigation.onCommitted.emit({ frameId: 0, tabId: 201, url: 'https://untouched.test/', documentId: 'restored', transitionType: 'reload' });
+  restored.chrome.runtime.onStartup.emit();
+  assert.equal(Object.keys((await restored.state()).pages).length, 0);
+  restored.tabs.get(201).url = 'https://untouched.test/next';
+  restored.chrome.webNavigation.onCommitted.emit({ frameId: 0, tabId: 201, url: 'https://untouched.test/next', documentId: 'next', transitionType: 'link' });
+  const pages = Object.values((await restored.state()).pages);
+  assert.equal(pages.length, 1); assert.equal(pages[0].url, 'https://untouched.test/next'); assert.equal(pages[0].openerNodeId, undefined);
+});
+
+test('editing exclusions does not resume paused recording', async () => {
+  const h = await setup([], emptyWorkspace('granted'));
+  await h.request({ type: 'recording:update', patch: { paused: true } });
+  await h.request({ type: 'recording:update', patch: { excludedDomains: ['example.test'] } });
+  assert.equal((await h.state()).recording.paused, true);
+});
+
+test('a legacy recording object without consent stays blocked during startup and navigation', async () => {
+  const legacy = emptyWorkspace('granted'); delete legacy.recording.consent;
+  const h = await setup([{ id: 1, url: 'https://old-open.test/' }], legacy, true);
+  h.chrome.runtime.onStartup.emit();
+  h.chrome.webNavigation.onCommitted.emit({ frameId: 0, tabId: 1, url: 'https://new-private.test/', transitionType: 'typed' });
+  const w = await h.state();
+  assert.equal(w.recording.consent, 'pending'); assert.equal(w.recording.paused, true);
+  assert.equal(Object.keys(w.pages).length, 0); assert.equal(JSON.stringify(w).includes('new-private.test'), false);
+  assert.equal(Object.values(w.tabTrails).some((trail) => trail.interruptedUrlHash), false);
+});
 test('excluded domains include subdomains but do not match lookalike suffixes', async () => {
-  const w = emptyWorkspace(); w.recording = { paused: false, excludedDomains: ['private.test'] };
+  const w = emptyWorkspace('granted'); w.recording = { paused: false, excludedDomains: ['private.test'], consent: 'granted' };
   const h = await setup([{ id: 1, url: 'https://sub.private.test/secret' }, { id: 2, url: 'https://notprivate.test/' }], w, true);
   assert.deepEqual(Object.values((await h.state()).pages).map((page) => page.url), ['https://notprivate.test/']);
   const before = await h.state();
@@ -214,7 +286,7 @@ test('cleanup honors notes added after the preview and rechecks the current stat
 });
 
 test('committed navigation owns transitions even when tab updates arrive first', async () => {
-  const h = await setup([{ id: 1, url: 'https://a.test/' }], emptyWorkspace(), true);
+  const h = await setup([{ id: 1, url: 'https://a.test/' }], emptyWorkspace('granted'), true);
   const a = Object.values((await h.state()).pages)[0];
   h.chrome.webNavigation.onCommitted.emit({ tabId: 1, frameId: 0, url: a.url, documentId: 'a', transitionType: 'typed', transitionQualifiers: [] }); await h.state();
   h.tabs.get(1).url = 'https://b.test/'; h.chrome.tabs.onUpdated.emit(1);
@@ -228,7 +300,7 @@ test('committed navigation owns transitions even when tab updates arrive first',
 });
 
 test('new-tab provisional URLs are not recorded before commit and opener identity survives parent navigation', async () => {
-  const h = await setup([{ id: 1, url: 'https://a.test/' }], emptyWorkspace(), true);
+  const h = await setup([{ id: 1, url: 'https://a.test/' }], emptyWorkspace('granted'), true);
   const a = Object.values((await h.state()).pages)[0];
   h.tabs.set(2, { id: 2, openerTabId: 1, url: 'https://redirect.test/', status: 'loading' });
   h.chrome.tabs.onCreated.emit(h.tabs.get(2)); h.chrome.tabs.onUpdated.emit(2); await h.state();

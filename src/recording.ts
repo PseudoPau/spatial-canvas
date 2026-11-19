@@ -13,7 +13,7 @@ export function normalizeExcludedDomains(values: string[]): string[] {
 }
 
 export function recordingAllows(workspace: Workspace, url: string): boolean {
-  if (workspace.recording?.paused) return false;
+  if (workspace.recording?.consent !== 'granted' || workspace.recording?.paused) return false;
   let host: string;
   try { host = new URL(url).hostname.toLowerCase().replace(/\.$/, ''); } catch { return true; }
   return !(workspace.recording?.excludedDomains ?? []).some((domain) => host === domain || host.endsWith(`.${domain}`));
@@ -28,14 +28,19 @@ export function recordingUrlHash(url: string): string {
 export function interruptRecording(workspace: Workspace, tabId: number, url?: string): void {
   const key = String(tabId);
   const page = Object.values(workspace.pages).find((item) => item.tabId === tabId);
-  workspace.tabTrails[key] = { ids: page ? [page.id] : [], cursor: page ? 0 : -1, interrupted: true,
-    interruptedUrlHash: url ? recordingUrlHash(url) : page ? recordingUrlHash(page.url) : workspace.tabTrails[key]?.interruptedUrlHash };
+  const trail: Workspace['tabTrails'][string] = { ids: page ? [page.id] : [], cursor: page ? 0 : -1, interrupted: true };
+  // A declined/pending consent state must not persist a URL-derived marker.
+  if (workspace.recording?.consent === 'granted') trail.interruptedUrlHash = url ? recordingUrlHash(url) : page ? recordingUrlHash(page.url) : workspace.tabTrails[key]?.interruptedUrlHash;
+  workspace.tabTrails[key] = trail;
 }
 
-export function updateRecording(workspace: Workspace, patch: { paused?: boolean; excludedDomains?: string[] }): RuntimeResponse {
+export function updateRecording(workspace: Workspace, patch: { paused?: boolean; excludedDomains?: string[]; consent?: 'pending' | 'granted' | 'declined' }): RuntimeResponse {
   try {
-    const next = { paused: patch.paused ?? workspace.recording?.paused ?? false,
-      excludedDomains: patch.excludedDomains ? normalizeExcludedDomains(patch.excludedDomains) : workspace.recording?.excludedDomains ?? [] };
+    const consent = patch.consent ?? workspace.recording?.consent ?? 'pending';
+    if (consent !== 'granted' && patch.paused === false) return { ok: false, error: '请先确认允许记录浏览探索。' };
+    const next = { paused: consent === 'granted' ? patch.paused ?? workspace.recording?.paused ?? true : true,
+      excludedDomains: patch.excludedDomains ? normalizeExcludedDomains(patch.excludedDomains) : workspace.recording?.excludedDomains ?? [],
+      consent };
     workspace.recording = next;
     for (const page of Object.values(workspace.pages)) if (page.tabId !== undefined && !recordingAllows(workspace, page.url)) interruptRecording(workspace, page.tabId);
     return { ok: true };

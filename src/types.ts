@@ -77,7 +77,7 @@ export type Workspace = {
   undo: RemovalBatch[];
   sessions: Record<string, ResearchSession>;
   excludedTabs: Record<string, string>;
-  recording: { paused: boolean; excludedDomains: string[] };
+  recording: { paused: boolean; excludedDomains: string[]; consent: 'pending' | 'granted' | 'declined' };
 };
 
 export type CleanupOptions = {
@@ -155,7 +155,7 @@ export type RuntimeRequest =
   | { type: 'workspace:undo' }
   | { type: 'workspace:cleanup-closed'; ids?: string[] }
   | { type: 'workspace:cleanup'; options: CleanupOptions; plan?: CleanupPlan }
-  | { type: 'recording:update'; patch: { paused?: boolean; excludedDomains?: string[] } }
+  | { type: 'recording:update'; patch: { paused?: boolean; excludedDomains?: string[]; consent?: 'pending' | 'granted' | 'declined' } }
   | { type: 'session:save'; title: string; ids?: string[] }
   | { type: 'session:restore'; id: string }
   | { type: 'session:delete'; id: string }
@@ -180,7 +180,7 @@ export type RuntimeResponse =
 
 export const STORAGE_KEY = 'spatialCanvasWorkspace';
 
-export const emptyWorkspace = (): Workspace => ({
+export const emptyWorkspace = (consent: Workspace['recording']['consent'] = 'pending'): Workspace => ({
   version: 6,
   drills: {},
   topics: {},
@@ -191,5 +191,5 @@ export const emptyWorkspace = (): Workspace => ({
   undo: [],
   sessions: {},
   excludedTabs: {},
-  recording: { paused: false, excludedDomains: [] },
+  recording: { paused: consent !== 'granted', excludedDomains: [], consent },
 });

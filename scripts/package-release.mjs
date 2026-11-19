@@ -11,7 +11,7 @@ const manifest = JSON.parse(await readFile(new URL('manifest.json', dist), 'utf8
 if (manifest.version !== pkg.version) throw new Error('Package and extension versions must match.');
 
 // An explicit allowlist keeps preview fixtures, source maps and local data out of releases.
-const allowed = /^(?:manifest\.json|index\.html|background\.js|assets\/[A-Za-z0-9_.-]+\.(?:js|css|png|jpg|jpeg|svg|webp|woff2?))$/;
+const allowed = /^(?:manifest\.json|index\.html|privacy\.html|support\.html|background\.js|icons\/icon(?:16|32|48|128)\.png|assets\/[A-Za-z0-9_.-]+\.(?:js|css|png|jpg|jpeg|svg|webp|woff2?))$/;
 async function listFiles(directory, prefix = '') {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -24,7 +24,7 @@ async function listFiles(directory, prefix = '') {
   return files.sort();
 }
 const files = await listFiles(dist);
-for (const required of ['manifest.json', 'index.html', 'background.js']) {
+for (const required of ['manifest.json', 'index.html', 'privacy.html', 'background.js', 'icons/icon128.png']) {
   if (!files.includes(required)) throw new Error(`Missing build file: ${required}`);
 }
 

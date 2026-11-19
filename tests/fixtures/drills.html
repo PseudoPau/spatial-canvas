@@ -4,7 +4,7 @@
   import { emptyWorkspace } from '/src/types.ts';
   import { recordNavigation } from '/src/navigation.ts';
   import { closePages } from '/src/lifecycle.ts';
-  const w = emptyWorkspace(); let document = 0;
+  const w = emptyWorkspace('granted'); let document = 0;
   function step(url, title, type = 'link', tabId = 1, openerTabId) {
     return recordNavigation(w, { id: tabId, url, title, windowId: 1, openerTabId }, { url, transitionType: type, documentId: `test-${document++}` });
   }

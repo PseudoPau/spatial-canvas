@@ -9,7 +9,7 @@ export const previewWorkspace = (): Workspace => {
     excludedTabs: {},
     undo: [],
     sessions: {},
-    recording: { paused: false, excludedDomains: [] },
+    recording: { paused: false, excludedDomains: [], consent: 'granted' },
     pages: {
       temporary: {
         id: 'temporary', kind: 'page', drillId: 'preview', url: 'https://example.com/explore', title: '试试关闭网页，暂存这条探索路径',

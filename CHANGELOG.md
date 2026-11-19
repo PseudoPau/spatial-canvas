@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-11-19 · Preview
+
+### Privacy and distribution
+- 首次使用先说明记录范围，用户确认后才开始捕获；暂不记录时不会写入新的网址和标题。
+- 增加本地隐私说明、公开安装与反馈页面、扩展图标和 Chromium 预览包素材。
+- 公开安装包仓库与 GitHub Pages 已准备；Edge / Chrome 隔离运行各 15/15 通过，商店安装与更新待验收；Safari / Firefox 暂不支持。
+- 120 项自动化测试、类型检查和生产构建通过。
+
 ## [0.10.0] - 2026-11-19 · Preview
 
 ### Distribution

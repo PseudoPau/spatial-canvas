@@ -11,7 +11,7 @@ import { largeClosedWorkspace } from '../.test-build/tests/fixtures/large-closed
 
 const page = (id, patch = {}) => ({ id, kind: 'page', title: id, url: `https://example.com/${id}`, saved: false, status: 'closed',
   position: { x: 0, y: 0 }, manuallyPositioned: false, note: '', tags: [], createdAt: 1, updatedAt: 1, ...patch });
-const space = (...pages) => ({ ...emptyWorkspace(), pages: Object.fromEntries(pages.map((item) => [item.id, item])) });
+const space = (...pages) => ({ ...emptyWorkspace('granted'), pages: Object.fromEntries(pages.map((item) => [item.id, item])) });
 const safe = { scope: 'workspace', target: 'all', status: 'closed', preserveResearch: true, preserveStarred: false, closeTabs: false };
 const all = { ...safe, status: 'all', preserveResearch: false };
 

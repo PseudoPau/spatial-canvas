@@ -45,10 +45,20 @@ async function refreshTab(tabId: number): Promise<void> {
 
 async function reconcileTabs(resetBindings = false): Promise<void> {
   await serial(async () => {
-    const tabs = await chrome.tabs.query({});
     const workspace = await loadWorkspace();
+    if (workspace.recording.consent !== 'granted') {
+      // Do not inspect or bind existing tabs before the user explicitly opts in.
+      await saveWorkspace(workspace);
+      return;
+    }
+    const tabs = await chrome.tabs.query({});
     const interruptedHashes = new Set(Object.values(workspace.tabTrails).filter((trail) => trail.interrupted).map((trail) => trail.interruptedUrlHash).filter(Boolean));
-    if (resetBindings) workspace.tabTrails = {};
+    if (resetBindings) {
+      // Preserve interruption barriers. Clearing them on startup would make a
+      // tab that was already open before consent (or during a pause) look like
+      // a fresh navigation and capture it without a new user action.
+      workspace.tabTrails = Object.fromEntries(Object.entries(workspace.tabTrails).filter(([, trail]) => trail.interrupted));
+    }
     const liveIds = new Set(tabs.filter(trackable).map((tab) => tab.id));
     for (const id of Object.keys(workspace.excludedTabs)) {
       if (resetBindings || !liveIds.has(Number(id))) delete workspace.excludedTabs[id];
@@ -65,7 +75,12 @@ async function reconcileTabs(resetBindings = false): Promise<void> {
     }
     // Relink restored URLs before collecting temporary records.
     for (const tab of [...tabs].sort((a, b) => (a.openerTabId === undefined ? 0 : 1) - (b.openerTabId === undefined ? 0 : 1))) {
-      if (resetBindings && tab.id !== undefined && interruptedHashes.has(recordingUrlHash(tab.url ?? ''))) interruptRecording(workspace, tab.id, tab.url);
+      // Module startup runs before onStartup and tab IDs can already have changed.
+      // Remap interruption barriers in both passes, not only the reset pass.
+      if (tab.id !== undefined && interruptedHashes.has(recordingUrlHash(tab.url ?? ''))) interruptRecording(workspace, tab.id, tab.url);
+      const known = Object.values(workspace.pages).some((page) => page.url === (tab.url ?? tab.pendingUrl ?? ''));
+      // Reconciliation only restores recorded pages. It is never a source of new visits.
+      if (!known && tab.id !== undefined) interruptRecording(workspace, tab.id, tab.url);
       captureTab(workspace, tab, !chrome.webNavigation, true);
     }
     closePages(workspace, formerlyOpen.filter((id) => workspace.pages[id]?.status === 'closed'));
@@ -185,7 +200,11 @@ async function handleRequest(request: RuntimeRequest): Promise<RuntimeResponse> 
       await saveWorkspace(workspace);
       return failed ? { ok: false, error: `${failed} tab(s) could not be closed; their cards were kept.` } : { ok: true };
     }
+    const wasGranted = workspace.recording.consent === 'granted';
     const response = mutateWorkspace(workspace, request);
+    if (response.ok && request.type === 'recording:update' && request.patch.consent === 'granted' && !wasGranted) {
+      for (const tab of await chrome.tabs.query({})) if (trackable(tab) && tab.id !== undefined) interruptRecording(workspace, tab.id, tab.url ?? tab.pendingUrl);
+    }
     if (request.type === 'workspace:get' && response.ok) response.cleanupProtocol = CLEANUP_PROTOCOL;
     if (response.ok && request.type !== 'workspace:get') await saveWorkspace(workspace);
     return response;
@@ -267,4 +286,7 @@ chrome.runtime.onMessage.addListener((request: RuntimeRequest, sender, sendRespo
   handleRequest(request).then(sendResponse).catch((error: unknown) => sendResponse({ ok: false, error: error instanceof Error ? error.message : 'Unknown error' }));
   return true;
 });
-void reconcileTabs().catch(report);
+// A worker can be evaluated after a browser restart or wake. Reconcile known
+// bindings, but treat currently unknown tabs as already open until their next
+// committed navigation; this avoids inventing a visit without a user action.
+void reconcileTabs(true).catch(report);

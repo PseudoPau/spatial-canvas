@@ -14,7 +14,7 @@ test('overview does not render thousands of historical page nodes', () => {
   assert.ok((html.match(/class="exploration-card /g)||[]).length<=30);
 });
 test('new questions stay active and summaries are bounded and searchable', () => {
-  const w=emptyWorkspace();
+  const w=emptyWorkspace('granted');
   for(let i=0;i<45;i++) w.drills['d'+i]={id:'d'+i,question:'问题'+i,summary:'',archived:false,createdAt:i,updatedAt:i};
   assert.equal((render(w).match(/class="exploration-card /g)||[]).length,30);
   assert.match(render(w),/再显示 30 条/);

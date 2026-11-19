@@ -9,7 +9,7 @@ import { isResearchPage } from '../.test-build/src/lifecycle.js';
 import { exportBackup, parseBackup } from '../.test-build/src/backup.js';
 
 const page = (id, extra = {}) => ({ id, kind: 'page', title: id, url: `https://example.com/${id}`, position: { x: 0, y: 0 }, manuallyPositioned: false, saved: false, status: 'closed', note: '', tags: [], createdAt: 1, updatedAt: 1, ...extra });
-const space = (...pages) => { const w = emptyWorkspace(); w.pages = Object.fromEntries(pages.map((p) => [p.id, p])); ensureDrills(w); return w; };
+const space = (...pages) => { const w = emptyWorkspace('granted'); w.pages = Object.fromEntries(pages.map((p) => [p.id, p])); ensureDrills(w); return w; };
 function assertClear(w, positions, sizes = {}) {
   const boxes = Object.values(w.pages).map((p) => ({ id: p.id, ...positions[p.id], ...cardSize(p.id, sizes) }));
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) assert.equal(overlaps(boxes[i], boxes[j], 20), false, `${boxes[i].id} overlaps ${boxes[j].id}`);

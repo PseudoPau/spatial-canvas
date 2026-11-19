@@ -1,7 +1,7 @@
 import { emptyWorkspace, type Workspace } from '../../src/types';
 
 export function largeClosedWorkspace(): Workspace {
-  const workspace = emptyWorkspace();
+  const workspace = emptyWorkspace('granted');
   for (let index = 0; index < 2212; index++) {
     const id = `fixture_${index}`;
     workspace.pages[id] = {

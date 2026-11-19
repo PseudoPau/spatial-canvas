@@ -26,6 +26,7 @@ import TopicFrame, { type TopicFrameData } from './TopicFrame';
 import TopicDialog from './TopicDialog';
 import TopicDeleteDialog from './TopicDeleteDialog';
 import ExplorationOverview from './ExplorationOverview';
+import RecordingConsentDialog from './RecordingConsentDialog';
 
 type FlowNode = Node<PageCardData | GroupCardData | TopicFrameData>;
 type Filter = 'all' | 'open' | 'saved' | 'starred' | 'closed' | `group:${string}`;
@@ -38,6 +39,7 @@ const explainRetention = (reasons: string[]) => reasons.length ? reasons.map((re
 function CanvasApp() {
   const { appearance, update: updateAppearance, saveError: appearanceError } = useAppearance();
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [consentOpen, setConsentOpen] = useState(false);
   const [overviewOpen, setOverviewOpen] = useState(true);
   const [researchOpen, setResearchOpen] = useState(false);
   const [layoutEpoch, setLayoutEpoch] = useState(0);
@@ -103,6 +105,12 @@ function CanvasApp() {
     if (!response.ok) flash(response.error);
     else if (message) flash(message);
     return response.ok;
+  }, [send, flash]);
+  const chooseRecording = useCallback(async (choice: 'granted' | 'declined') => {
+    const response = await send({ type: 'recording:update', patch: { consent: choice, paused: choice === 'declined' } });
+    if (!response.ok) flash(response.error);
+    else { setConsentOpen(false); flash(choice === 'declined' ? '已暂不记录，可随时重新确认。' : '已开始记录，下一次导航会加入探索。'); }
+    return response;
   }, [send, flash]);
 
   const applyDraft = useCallback(async (id: string, patch: DraftPatch) => {
@@ -414,7 +422,7 @@ function CanvasApp() {
         <label className="search"><span>⌕</span><input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索标题、网址、笔记、标签" aria-label="搜索网页" /><kbd>Ctrl F</kbd>{query && <button aria-label="清空搜索" onClick={() => setQuery('')}>×</button>}</label>
         <button className="secondary undo-button" onClick={undo} disabled={!workspace.undo.length} title="撤销最近一次节点移除（Ctrl+Z）">↶ <span>撤销移除</span></button>
         <button className="secondary cleanup-open" onClick={() => setCleanupPreset('safe')}>清理画布</button>
-        <button className="secondary" aria-pressed={workspace.recording.paused} onClick={() => void act({ type: 'recording:update', patch: { paused: !workspace.recording.paused } }, workspace.recording.paused ? '已恢复记录，下一次导航开始新路径。' : '已暂停记录。')}>{workspace.recording.paused ? 'Ⅱ 已暂停' : '● 正在记录'}</button>
+        <button className="secondary" aria-pressed={workspace.recording.consent === 'granted' && !workspace.recording.paused} onClick={() => workspace.recording.consent !== 'granted' ? setConsentOpen(true) : void act({ type: 'recording:update', patch: { paused: !workspace.recording.paused } }, workspace.recording.paused ? '已恢复记录，下一次导航开始新路径。' : '已暂停记录。')}>{workspace.recording.consent !== 'granted' ? '○ 未开始记录' : workspace.recording.paused ? 'Ⅱ 已暂停' : '● 正在记录'}</button>
         <button className="primary" disabled={!visiblePages.length} onClick={() => setSessionFormOpen(true)}>保存会话</button>
       </header>
       {!overviewOpen && <div className="canvas-subbar"><div><button onClick={() => selectDrill()}>← 探索首页</button><span>{visiblePages.length} 个网页</span><i /> <span>{filter === 'closed' ? '灰色虚线：已收起' : '实线：打开路径'}</span><span className="manual-key">┄ 手动关联</span>{filter === 'all' && !selectedDrillId && <span className="canvas-scope-note">已收起内容在左侧单独查看</span>}</div><div>
@@ -526,7 +534,8 @@ function CanvasApp() {
     {researchOpen && <ResearchPanel tracks={selectedDrillId ? tracks.filter((track) => track.id === selectedDrillId) : tracks} workspace={workspace} onClose={() => setResearchOpen(false)} onSelect={selectDrill} onEdit={(id) => { selectDrill(id); setDrillEditor('edit'); }} onArchive={(id) => act({ type: 'drill:update', id, archived: true }, '已归档，问题、证据和路径仍保留。')} onOrganize={organize} onApplyDraft={applyDraft} />}
     {topicEditor && <TopicDialog title={topicEditor.title} assigning={!!topicEditor.drillId} options={tracks.map((track) => track.topic)} onClose={() => setTopicEditor(undefined)} onSave={(title) => topicOperation(topicEditor.drillId ? { type: 'drill:topic', id: topicEditor.drillId, title, sizes: { ...cardSizes.current } } : { type: 'topic:rename', key: topicEditor.key!, title, sizes: { ...cardSizes.current } })} />}
     {topicDelete && <TopicDeleteDialog title={topicDelete.title} count={topicMembers.length} drillCount={topicTracks.length} hiddenCount={topicMembers.filter(page => !visibleIds.has(page.id)).length} openCount={topicMembers.filter(page => page.status === 'open').length} protectedCount={topicMembers.filter(page => researched.has(page.id)).length} onClose={() => setTopicDelete(undefined)} onConfirm={async (mode) => { const response = await topicOperation({ type: mode === 'delete' ? 'topic:delete' : 'topic:dissolve', key: topicDelete.key, expectedRevision: topicDelete.revision }); if (response.ok && mode === 'delete' && selectedDrillId && topicTracks.some(track => track.id === selectedDrillId)) selectDrill(); return response; }} />}
-    {appearanceOpen && <AppearanceDialog value={appearance} onChange={updateAppearance} onClose={() => setAppearanceOpen(false)} saveError={appearanceError} recording={workspace.recording} onRecordingChange={(patch) => send({ type: 'recording:update', patch })} />}
+    {appearanceOpen && <AppearanceDialog value={appearance} onChange={updateAppearance} onClose={() => setAppearanceOpen(false)} saveError={appearanceError} recording={workspace.recording} onRecordingChange={(patch) => send({ type: 'recording:update', patch })} onRequestConsent={() => { setAppearanceOpen(false); setConsentOpen(true); }} />}
+    {(workspace.recording.consent === 'pending' || consentOpen) && <RecordingConsentDialog onChoose={chooseRecording} />}
     {cleanupPreset && <CleanupDialog workspace={workspace} initialPreset={cleanupPreset} viewIds={[...visibleIds]} selectionIds={selectedPageIds}
       onClose={() => setCleanupPreset(undefined)} onRun={runCleanup} onExport={download} />}
     {menu && menuPage && <div className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu"><button onClick={() => openPage(menu.id)}>{menuPage.status === 'open' ? '前往网页' : '重新打开'}</button><button onClick={() => savePage(menu.id, !isStarred(menuPage))}>{isStarred(menuPage) ? '取消主动保留' : '保留网页'}</button><button onClick={() => void copyLinks([menu.id])}>复制链接</button>{menuPage.status === 'open' && <button onClick={() => closePage(menu.id)}>关闭标签页</button>}<button className="danger" onClick={() => deletePage(menu.id)}>移除记录（可撤销）</button></div>}

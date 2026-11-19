@@ -25,20 +25,20 @@ AI 整理目前只有本地规则建议，尚未调用模型。[整理草案交�
 
 ## 试一试
 
-**0.10.0 预览版，尚未上架扩展商店。** 下载编译好的包即可安装，不需要 Node.js。
+**0.11.0 预览版，尚未上架扩展商店。** 下载编译好的包即可安装，不需要 Node.js。
 
-1. 在 [Releases](https://github.com/PseudoPau/spatial-canvas/releases/tag/v0.10.0) 下载 `spatial-canvas-0.10.0-chromium.zip`，解压到固定目录。不要选 GitHub 自动生成的 Source code。
+1. 在 [Releases](https://github.com/PseudoPau/spatial-canvas-releases/releases/tag/v0.11.0) 下载 `spatial-canvas-0.11.0-chromium.zip`，解压到固定目录。不要选 GitHub 自动生成的 Source code。
 2. Edge 打开 `edge://extensions`，Chrome 打开 `chrome://extensions`，开启“开发人员模式”。
 3. 点“加载解压缩的扩展”，选择含 `manifest.json` 的目录，点击工具栏扩展图标打开首页。
 
-安装后会立即记录普通网页，可在顶部暂停或在“外观与记录”中排除网站。仓库目前私有，下载需要有访问权限。
+首次打开扩展会先确认是否开始记录；允许后才记录普通网页，可在顶部暂停或在“外观与记录”中排除网站。源码仓库私有，安装包仓库公开。
 
 更新前先导出 JSON 备份，再把新文件解压到原目录、点击扩展页的“重新加载”。不要先卸载旧扩展，以免丢失本地数据。
 
 | 浏览器 | 当前情况 |
 | --- | --- |
 | Edge 桌面版 | 当前主要开发与验证环境 |
-| Chrome 桌面版 | 提供同一 Chromium 预览包；已核查 API，真实安装验收待完成 |
+| Chrome 桌面版 | 提供同一 Chromium 预览包；隔离运行验收已通过，商店安装与更新待验收 |
 | Brave / Vivaldi / Opera | 暂未逐一验证，不承诺兼容 |
 | Safari | 尚无安装包，需要单独适配和 Apple 平台验证 |
 | Firefox | 尚无安装包，需要适配后台入口与扩展 API |

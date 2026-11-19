@@ -31,7 +31,14 @@ export function ensureTopicRecords(workspace: Workspace, freeze = workspace.vers
 
 export function migrateWorkspace(raw?: Partial<Workspace>): Workspace {
   const freezeTopics = !raw?.version || raw.version < 6;
-  const workspace = { ...emptyWorkspace(), ...raw, version: 6 as const, undo: raw?.undo ?? [], excludedTabs: raw?.excludedTabs ?? {}, topics: raw?.topics ?? {}, recording: raw?.recording ?? { paused: false, excludedDomains: [] } };
+  const rawRecording = raw?.recording;
+  const consent = rawRecording?.consent === 'granted' || rawRecording?.consent === 'declined' ? rawRecording.consent : 'pending' as const;
+  const workspace = { ...emptyWorkspace(), ...raw, version: 6 as const, undo: raw?.undo ?? [], excludedTabs: raw?.excludedTabs ?? {}, topics: raw?.topics ?? {}, recording: {
+    paused: consent === 'granted' ? rawRecording?.paused ?? false : true,
+    excludedDomains: rawRecording?.excludedDomains ?? [],
+    // Workspaces created before explicit consent existed must ask once before capturing again.
+    consent,
+  } };
   const migratePage = (page: PageNode) => {
     if (!raw?.version || raw.version < 4) {
       page.saved ??= page.status === 'closed';

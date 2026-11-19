@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { defaultAppearance, type Appearance } from './appearance';
 import type { RuntimeResponse, Workspace } from './types';
 
-type Props = { value: Appearance; onChange: (value: Appearance) => void; onClose: () => void; saveError: string; recording: Workspace['recording']; onRecordingChange: (patch: Partial<Workspace['recording']>) => Promise<RuntimeResponse> };
-export default function AppearanceDialog({ value, onChange, onClose, saveError, recording, onRecordingChange }: Props) {
+type Props = { value: Appearance; onChange: (value: Appearance) => void; onClose: () => void; saveError: string; recording: Workspace['recording']; onRecordingChange: (patch: Partial<Workspace['recording']>) => Promise<RuntimeResponse>; onRequestConsent: () => void };
+export default function AppearanceDialog({ value, onChange, onClose, saveError, recording, onRecordingChange, onRequestConsent }: Props) {
   const [domains, setDomains] = useState(recording.excludedDomains.join('\n'));
   const [recordingMessage, setRecordingMessage] = useState('');
   const dialog = useRef<HTMLElement>(null);
@@ -27,7 +27,8 @@ export default function AppearanceDialog({ value, onChange, onClose, saveError, 
       <span className="eyebrow">让空间适合你</span><h2 id="appearance-title">外观与阅读</h2>
       <p>即时预览，自动保存到本机。</p>
       <fieldset className="appearance-section"><legend>浏览记录</legend>
-        <label className="appearance-toggle"><span>暂停记录<small>已有路径保留，恢复后从下一次导航继续</small></span><input type="checkbox" checked={recording.paused} onChange={(event) => void onRecordingChange({ paused: event.target.checked }).then((response) => setRecordingMessage(response.ok ? '记录状态已保存' : response.error))} /></label>
+        <label className="appearance-toggle"><span>暂停记录<small>{recording.consent === 'granted' ? '已有路径保留，恢复后从下一次导航继续' : '请先确认允许记录浏览探索'}</small></span><input type="checkbox" checked={recording.consent !== 'granted' || recording.paused} disabled={recording.consent !== 'granted'} onChange={(event) => void onRecordingChange({ paused: event.target.checked }).then((response) => setRecordingMessage(response.ok ? '记录状态已保存' : response.error))} /></label>
+        {recording.consent !== 'granted' && <button className="secondary" onClick={onRequestConsent}>了解并开启记录</button>}
         <label className="field"><span>不记录的网站</span><textarea rows={3} value={domains} onChange={(event) => setDomains(event.target.value)} placeholder={'example.com\nprivate.example.org'} /><small>每行一个域名，包含其子域名。只影响之后的记录。</small></label>
         <button className="secondary" onClick={() => void onRecordingChange({ excludedDomains: domains.split(/[\n,，]/) }).then((response) => setRecordingMessage(response.ok ? '网站排除已保存' : response.error))}>保存网站排除</button>
         {recordingMessage && <p role="status">{recordingMessage}</p>}

@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spatial Canvas — 主题与研究流程验证</title></head><body><div id="root"></div><script type="module">
 import { emptyWorkspace } from '/src/types.ts';
 import { newDrill } from '/src/drills.ts';
-const w = emptyWorkspace(); let step = 0;
+const w = emptyWorkspace('granted'); let step = 0;
 function track(question, topic, titles, parents, summary = '') {
   const drill = newDrill(w, question); drill.summary = summary;
   const ids = titles.map(() => `fixture_${step++}`);

@@ -36,6 +36,10 @@ export function recordNavigation(w: Workspace, tab: chrome.tabs.Tab, nav: Naviga
   }
   ensureDrills(w);
   const tabKey = String(tab.id), interrupted = w.tabTrails[String(tab.id)]?.interrupted;
+  const addressStart = nav.transitionType === 'typed' || nav.transitionType === 'generated' || nav.transitionType === 'keyword' || nav.transitionType === 'keyword_generated' || nav.transitionQualifiers?.includes('from_address_bar');
+  // Browser session restoration emits committed/reload events too. An unchanged
+  // interrupted page remains excluded until a new destination or explicit address entry.
+  if (interrupted && !addressStart && recordingUrlHash(nav.url) === w.tabTrails[tabKey]?.interruptedUrlHash) return;
   if (interrupted) {
     const previous = byTab(w, tab.id);
     if (previous) closePages(w, [previous.id]);
@@ -57,7 +61,6 @@ export function recordNavigation(w: Workspace, tab: chrome.tabs.Tab, nav: Naviga
   if (current && sameDocument(current.url, nav.url) && (history.resume || nav.transitionType === 'reload' || !current.documentId || current.documentId === nav.documentId)) {
     history.resume = false; current.url = nav.url; bind(w, current, tab, nav); return current;
   }
-  const addressStart = nav.transitionType === 'typed' || nav.transitionType === 'generated' || nav.transitionType === 'keyword' || nav.transitionType === 'keyword_generated' || nav.transitionQualifiers?.includes('from_address_bar');
   const opener = interrupted ? undefined : history.openerSourceId && w.pages[history.openerSourceId] || (tab.openerTabId === undefined || w.tabTrails[String(tab.openerTabId)]?.interrupted ? undefined : byTab(w, tab.openerTabId));
   // A history destination from before capture has no known source relationship.
   const parent = addressStart || nav.transitionQualifiers?.includes('forward_back') ? undefined : current ?? opener;
