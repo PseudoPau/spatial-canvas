@@ -66,7 +66,7 @@ test('splitting and merging preserves branches and the original question', () =>
 test('v4 migration groups existing paths and is repeatable without changing stars', () => {
   const w = emptyWorkspace(), a = go(w, 'https://test/a'), b = go(w, 'https://test/b');
   w.version = 4; delete w.drills; delete w.tabTrails; delete a.drillId; delete b.drillId;
-  const migrated = migrateWorkspace(w); assert.equal(migrated.version, 5); assert.equal(a.drillId, b.drillId);
+  const migrated = migrateWorkspace(w); assert.equal(migrated.version, 6); assert.equal(a.drillId, b.drillId);
   assert.deepEqual(migrateWorkspace(structuredClone(migrated)), migrated); assert.equal(a.saved, false);
 });
 test('cleanup keeps named question roots and undo restores unnamed drills and paths', () => {

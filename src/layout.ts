@@ -21,7 +21,16 @@ export const overlaps = (a: Box, b: Box, margin = MARGIN) => a.x < b.x + b.width
 export function workspaceForLayout<T extends Workspace>(workspace: T, ids?: Iterable<string>): T {
   if (!ids) return workspace;
   const allowed = new Set([...ids].filter((id) => !!workspace.pages[id]));
+  // Resolve membership against the full workspace once, before hiding pages.
+  // These temporary entities only live in the layout projection.
+  const topics = { ...workspace.topics }, drills = { ...workspace.drills };
+  for (const track of researchTracks(workspace)) {
+    const id = track.topicKey.startsWith('topic:') ? track.topicKey.slice(6) : track.topicKey;
+    topics[id] ??= { id, title: track.topic, source: track.topicSource === 'manual' ? 'manual' : 'auto', locked: true, createdAt: 0, updatedAt: 0 };
+    drills[track.id] = { ...drills[track.id], topicId: id, topic: track.topic };
+  }
   return { ...workspace,
+    topics, drills,
     pages: Object.fromEntries(Object.entries(workspace.pages).filter(([id]) => allowed.has(id))),
     groups: Object.fromEntries(Object.entries(workspace.groups).map(([id, group]) => [id, { ...group, memberIds: group.memberIds.filter((member) => allowed.has(member)) }] as const).filter(([, group]) => group.memberIds.length)),
     relations: Object.fromEntries(Object.entries(workspace.relations).filter(([, relation]) => allowed.has(relation.sourceId) && allowed.has(relation.targetId))),

@@ -1,8 +1,37 @@
-import { emptyWorkspace, type PageNode, type RemovalBatch, type Workspace } from './types';
+import { emptyWorkspace, type PageNode, type RemovalBatch, type Topic, type Workspace } from './types';
 import { ensureDrills } from './drills';
+import { researchTracks } from './research';
+
+function topicIdFor(key: string, used: Set<string>): string {
+  const safe = key.toLocaleLowerCase().replace(/[^\w\u4e00-\u9fff-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'untitled';
+  let id = `topic_${safe}`, index = 2;
+  while (used.has(id)) id = `topic_${safe}_${index++}`;
+  return id;
+}
+
+/** Freeze the old projection into stable topic records during the v6 migration. */
+export function ensureTopicRecords(workspace: Workspace, freeze = workspace.version < 6): void {
+  workspace.topics ??= {};
+  if (!freeze) return;
+  const used = new Set(Object.keys(workspace.topics));
+  const byKey = new Map<string, Topic>();
+  const tracks = researchTracks(workspace);
+  for (const track of tracks) {
+    const drill = workspace.drills[track.id];
+    if (!drill || drill.topicSuppressed || drill.topicId && workspace.topics[drill.topicId]) continue;
+    const existing = byKey.get(track.topicKey);
+    const topic = existing ?? (() => {
+      const now = Date.now(), id = topicIdFor(track.topicKey, used);
+      const created: Topic = { id, title: track.topic.trim() || '待整理主题', source: drill.topic?.trim() ? 'manual' : 'migrated', locked: true, createdAt: now, updatedAt: now };
+      workspace.topics[id] = created; used.add(id); byKey.set(track.topicKey, created); return created;
+    })();
+    drill.topicId = topic.id;
+  }
+}
 
 export function migrateWorkspace(raw?: Partial<Workspace>): Workspace {
-  const workspace = { ...emptyWorkspace(), ...raw, version: 5 as const, undo: raw?.undo ?? [], excludedTabs: raw?.excludedTabs ?? {} };
+  const freezeTopics = !raw?.version || raw.version < 6;
+  const workspace = { ...emptyWorkspace(), ...raw, version: 6 as const, undo: raw?.undo ?? [], excludedTabs: raw?.excludedTabs ?? {}, topics: raw?.topics ?? {}, recording: raw?.recording ?? { paused: false, excludedDomains: [] } };
   const migratePage = (page: PageNode) => {
     if (!raw?.version || raw.version < 4) {
       page.saved ??= page.status === 'closed';
@@ -18,6 +47,7 @@ export function migrateWorkspace(raw?: Partial<Workspace>): Workspace {
     Object.values(batch.sessions ?? {}).forEach((session) => Object.values(session.pages).forEach(migratePage));
   });
   ensureDrills(workspace);
+  ensureTopicRecords(workspace, freezeTopics);
   return workspace;
 }
 
@@ -102,6 +132,13 @@ export function undoRemoval(workspace: Workspace): boolean {
   const batch = workspace.undo.pop();
   if (!batch) return false;
   for (const drill of Object.values(batch.drills ?? {})) workspace.drills[drill.id] ??= drill;
+  for (const topic of Object.values(batch.topics ?? {})) workspace.topics[topic.id] ??= topic;
+  for (const [id, state] of Object.entries(batch.topicState ?? {})) if (workspace.drills[id]) {
+    const drill = workspace.drills[id];
+    if (state.topic === undefined) delete drill.topic; else drill.topic = state.topic;
+    if (state.topicId === undefined) delete drill.topicId; else drill.topicId = state.topicId;
+    if (state.topicSuppressed === undefined) delete drill.topicSuppressed; else drill.topicSuppressed = state.topicSuppressed;
+  }
   for (const session of Object.values(batch.sessions ?? {})) workspace.sessions[session.id] ??= session;
   for (const page of Object.values(batch.pages)) {
     if (workspace.pages[page.id]) continue;

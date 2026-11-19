@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanupExtension, acceptsWorkspace } from '../.test-build/src/cleanupClient.js';
+import { planCleanup } from '../.test-build/src/cleanup.js';
 import { mutateWorkspace } from '../.test-build/src/workspace.js';
 import { emptyWorkspace } from '../.test-build/src/types.js';
 
 const options = { scope: 'workspace', target: 'all', status: 'closed', preserveResearch: true, preserveStarred: false, closeTabs: false };
 const receipt = { revision: 8, pageIds: ['removed'], groupIds: [], sessionIds: [] };
 const result = { ok: true, removedCount: 1, removedGroupCount: 0, removedSessionCount: 0, cleanupReceipt: receipt };
-const ready = { ok: true, cleanupProtocol: 1 };
+const ready = { ok: true, cleanupProtocol: 2 };
 
 test('old background success without cleanup support is rejected before mutation', async () => {
   const calls = [];
@@ -45,4 +46,11 @@ test('delayed storage events cannot restore the older canvas', () => {
 });
 test('unknown runtime requests explicitly fail', () => {
   assert.equal(mutateWorkspace(emptyWorkspace(), { type: 'workspace:future-cleanup' }).ok, false);
+});
+test('stale plan is preserved in the request and refreshed without reporting success', async () => {
+  const previous = { ...emptyWorkspace(), revision: 6 }, current = { ...emptyWorkspace(), revision: 7 };
+  const plan = planCleanup(previous, options), requests = []; let installed;
+  const responses = [{ ...ready, workspace: current }, { ok: false, errorCode: 'stale_plan', error: '数据已变化' }, { ok: true, workspace: current }];
+  const response = await cleanupExtension(options, async (request) => { requests.push(request); return responses.shift(); }, (w) => { installed = w; }, plan);
+  assert.equal(response.ok, false); assert.equal(requests[1].plan, plan); assert.equal(installed, current);
 });

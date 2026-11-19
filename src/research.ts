@@ -18,7 +18,7 @@ function keywordTokens(text: string): string[] {
 export function researchTracks(workspace: Workspace): ResearchTrack[] {
   const pagesByDrill = new Map<string, PageNode[]>();
   const groupByPage = new Map<string, string>();
-  for (const group of Object.values(workspace.groups)) for (const id of group.memberIds) if (!groupByPage.has(id) && group.title.trim()) groupByPage.set(id, group.title.trim());
+  for (const group of Object.values(workspace.groups)) for (const id of group.memberIds ?? []) if (!groupByPage.has(id) && typeof group.title === 'string' && group.title.trim()) groupByPage.set(id, group.title.trim());
   for (const page of Object.values(workspace.pages)) {
     const id = page.drillId ?? page.id;
     const list = pagesByDrill.get(id) ?? []; list.push(page); pagesByDrill.set(id, list);
@@ -50,11 +50,15 @@ export function researchTracks(workspace: Workspace): ResearchTrack[] {
     const keyword = [...(drillTokens.get(drill.id) ?? [])]
       .filter((token) => (keywordDrills.get(token)?.size ?? 0) > 1)
       .sort((a, b) => (keywordDrills.get(b)?.size ?? 0) - (keywordDrills.get(a)?.size ?? 0) || b.length - a.length || a.localeCompare(b))[0];
-    const topicSource = drill.topic?.trim() ? 'manual' : label ? (pages.some((page) => groupByPage.get(page.id) === label) ? 'group' : 'tag') : keyword ? 'keyword' : drill.question.trim() ? 'question' : 'default';
-    const topic = drill.topic?.trim() || label || keyword || drill.question.trim() || '待整理主题';
+    const candidateTopic = drill.topicId ? workspace.topics?.[drill.topicId] : undefined;
+    // Keep hand-edited legacy records compatible: if the display field changed without
+    // updating the entity, treat it as a new explicit assignment until the UI saves it.
+    const stableTopic = candidateTopic && (!drill.topic?.trim() || drill.topic.trim() === candidateTopic.title.trim()) ? candidateTopic : undefined;
+    const topicSource = stableTopic ? (stableTopic.source === 'manual' ? 'manual' : stableTopic.source === 'auto' ? 'keyword' : 'default') : drill.topic?.trim() ? 'manual' : label ? (pages.some((page) => groupByPage.get(page.id) === label) ? 'group' : 'tag') : keyword ? 'keyword' : drill.question.trim() ? 'question' : 'default';
+    const topic = stableTopic?.title || (drill.topicSuppressed ? '未整理主题' : drill.topic?.trim() || label || keyword || drill.question.trim() || '待整理主题');
     // Shared explicit labels can cluster separate questions without merging their histories.
     const explicit = drill.topic?.trim() || label;
-    const topicKey = explicit ? `label:${explicit.toLocaleLowerCase()}` : keyword ? `keyword:${keyword.toLocaleLowerCase()}` : `question:${drill.id}`;
+    const topicKey = stableTopic ? (stableTopic.id.startsWith('projection:') ? stableTopic.id.slice(11) : `topic:${stableTopic.id}`) : explicit ? `label:${explicit.toLocaleLowerCase()}` : keyword ? `keyword:${keyword.toLocaleLowerCase()}` : `question:${drill.id}`;
     const branches = [...children.values()].filter((count) => count > 1).length;
     const suggestions: string[] = [];
     if (!drill.question.trim()) suggestions.push('给这条探索补一个起始问题，明确要回答什么。');

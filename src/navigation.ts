@@ -3,6 +3,7 @@ import { closePages } from './lifecycle';
 import { ensureDrills, newDrill } from './drills';
 import { isWebUrl } from './backup';
 import { initialPosition } from './workspace';
+import { interruptRecording, recordingAllows, recordingUrlHash } from './recording';
 
 export type Navigation = { url: string; transitionType?: string; transitionQualifiers?: string[]; documentId?: string };
 export const byTab = (w: Workspace, tabId: number) => Object.values(w.pages).find((page) => page.tabId === tabId);
@@ -27,8 +28,20 @@ function bind(w: Workspace, page: PageNode, tab: chrome.tabs.Tab, navigation?: N
 }
 export function recordNavigation(w: Workspace, tab: chrome.tabs.Tab, nav: Navigation): PageNode | undefined {
   if (tab.id === undefined || tab.incognito) return;
+  if (!recordingAllows(w, nav.url)) {
+    interruptRecording(w, tab.id, nav.url);
+    const previous = byTab(w, tab.id);
+    if (previous && !sameDocument(previous.url, nav.url)) closePages(w, [previous.id]);
+    return;
+  }
   ensureDrills(w);
-  const tabKey = String(tab.id), current = byTab(w, tab.id);
+  const tabKey = String(tab.id), interrupted = w.tabTrails[String(tab.id)]?.interrupted;
+  if (interrupted) {
+    const previous = byTab(w, tab.id);
+    if (previous) closePages(w, [previous.id]);
+    delete w.tabTrails[tabKey];
+  }
+  const current = byTab(w, tab.id);
   if (!isWebUrl(nav.url)) { if (current) closePages(w, [current.id]); return; }
   const excluded = w.excludedTabs[tabKey];
   if (excluded && sameDocument(excluded, nav.url)) return;
@@ -45,7 +58,7 @@ export function recordNavigation(w: Workspace, tab: chrome.tabs.Tab, nav: Naviga
     history.resume = false; current.url = nav.url; bind(w, current, tab, nav); return current;
   }
   const addressStart = nav.transitionType === 'typed' || nav.transitionType === 'generated' || nav.transitionType === 'keyword' || nav.transitionType === 'keyword_generated' || nav.transitionQualifiers?.includes('from_address_bar');
-  const opener = history.openerSourceId && w.pages[history.openerSourceId] || (tab.openerTabId === undefined ? undefined : byTab(w, tab.openerTabId));
+  const opener = interrupted ? undefined : history.openerSourceId && w.pages[history.openerSourceId] || (tab.openerTabId === undefined || w.tabTrails[String(tab.openerTabId)]?.interrupted ? undefined : byTab(w, tab.openerTabId));
   // A history destination from before capture has no known source relationship.
   const parent = addressStart || nav.transitionQualifiers?.includes('forward_back') ? undefined : current ?? opener;
   const pending = !parent && w.pendingDrillId && w.drills[w.pendingDrillId];
@@ -67,7 +80,17 @@ export function captureTab(w: Workspace, tab: chrome.tabs.Tab, allowNavigation =
   if (tab.id === undefined || tab.incognito) return;
   ensureDrills(w);
   const url = tab.url || tab.pendingUrl || '';
+  if (!recordingAllows(w, url)) {
+    interruptRecording(w, tab.id, url);
+    const previous = byTab(w, tab.id);
+    if (previous && !sameDocument(previous.url, url)) closePages(w, [previous.id]);
+    return;
+  }
   const current = byTab(w, tab.id);
+  if (w.tabTrails[String(tab.id)]?.interrupted) {
+    if (allowNavigation && recordingUrlHash(url) !== w.tabTrails[String(tab.id)].interruptedUrlHash) recordNavigation(w, tab, { url });
+    return;
+  }
   if (!isWebUrl(url)) { if (current) closePages(w, [current.id]); return; }
   const excluded = w.excludedTabs[String(tab.id)];
   if (excluded && sameDocument(excluded, url)) return;

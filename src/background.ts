@@ -2,10 +2,11 @@ import { STORAGE_KEY, type PageNode, type RuntimeRequest, type RuntimeResponse, 
 import { closePages, migrateWorkspace } from './lifecycle';
 import { initialPosition, mutateWorkspace } from './workspace';
 import { isWebUrl } from './backup';
-import { applyCleanup, planCleanup } from './cleanup';
+import { applyCleanup, planCleanup, validateCleanupPlan } from './cleanup';
 import { captureTab, recordNavigation } from './navigation';
 import { CLEANUP_PROTOCOL } from './cleanupClient';
 import { researchTracks } from './research';
+import { interruptRecording, recordingAllows, recordingUrlHash } from './recording';
 
 const CANVAS_URL = chrome.runtime.getURL('index.html');
 let queue: Promise<unknown> = Promise.resolve();
@@ -46,6 +47,7 @@ async function reconcileTabs(resetBindings = false): Promise<void> {
   await serial(async () => {
     const tabs = await chrome.tabs.query({});
     const workspace = await loadWorkspace();
+    const interruptedHashes = new Set(Object.values(workspace.tabTrails).filter((trail) => trail.interrupted).map((trail) => trail.interruptedUrlHash).filter(Boolean));
     if (resetBindings) workspace.tabTrails = {};
     const liveIds = new Set(tabs.filter(trackable).map((tab) => tab.id));
     for (const id of Object.keys(workspace.excludedTabs)) {
@@ -62,7 +64,10 @@ async function reconcileTabs(resetBindings = false): Promise<void> {
       }
     }
     // Relink restored URLs before collecting temporary records.
-    for (const tab of [...tabs].sort((a, b) => (a.openerTabId === undefined ? 0 : 1) - (b.openerTabId === undefined ? 0 : 1))) captureTab(workspace, tab, !chrome.webNavigation, true);
+    for (const tab of [...tabs].sort((a, b) => (a.openerTabId === undefined ? 0 : 1) - (b.openerTabId === undefined ? 0 : 1))) {
+      if (resetBindings && tab.id !== undefined && interruptedHashes.has(recordingUrlHash(tab.url ?? ''))) interruptRecording(workspace, tab.id, tab.url);
+      captureTab(workspace, tab, !chrome.webNavigation, true);
+    }
     closePages(workspace, formerlyOpen.filter((id) => workspace.pages[id]?.status === 'closed'));
     await saveWorkspace(workspace);
   });
@@ -99,8 +104,9 @@ async function handleRequest(request: RuntimeRequest): Promise<RuntimeResponse> 
       }
     }
     if (request.type === 'workspace:cleanup') {
+      if (!validateCleanupPlan(workspace, request.options, request.plan)) return { ok: false, errorCode: 'stale_plan', error: '数据已变化，请刷新清理预览后重试。' };
       const previous = { pages: Object.keys(workspace.pages), groups: Object.keys(workspace.groups), sessions: Object.keys(workspace.sessions) };
-      const plan = planCleanup(workspace, request.options);
+      const plan = request.plan ?? planCleanup(workspace, request.options);
       const completed: string[] = [];
       let failedCount = 0;
       for (const id of plan.ids) {
@@ -116,7 +122,7 @@ async function handleRequest(request: RuntimeRequest): Promise<RuntimeResponse> 
         }
         completed.push(id);
       }
-      const result = applyCleanup(workspace, request.options, completed);
+      const result = applyCleanup(workspace, request.options, completed, plan);
       await saveWorkspace(workspace);
       return { ok: true, ...result, failedCount, cleanupReceipt: {
         revision: workspace.revision!, pageIds: previous.pages.filter((id) => !workspace.pages[id]),
@@ -144,14 +150,14 @@ async function handleRequest(request: RuntimeRequest): Promise<RuntimeResponse> 
       return { ok: true, tabId: await focusOrReopen(workspace, page) };
     }
     if (request.type === 'topic:delete') {
+      if (request.expectedRevision !== undefined && request.expectedRevision !== (workspace.revision ?? 0)) return { ok: false, errorCode: 'stale_plan', error: '数据已变化，请重新确认主题范围。' };
       const ids = [...new Set(researchTracks(workspace).filter((track) => track.topicKey === request.key).flatMap((track) => track.pages.map((page) => page.id)))];
       for (const id of ids) {
         const page = workspace.pages[id];
         if (page?.tabId === undefined) continue;
         const tab = await chrome.tabs.get(page.tabId).catch(() => undefined);
         if (!tab || !sameDocument(tab.url ?? '', page.url)) continue;
-        try { await chrome.tabs.remove(page.tabId); }
-        catch { return { ok: false, error: '有标签页未能关闭，主题及节点均已保留。' }; }
+        workspace.excludedTabs[String(page.tabId)] = page.url;
       }
       const response = mutateWorkspace(workspace, request);
       if (response.ok) await saveWorkspace(workspace);
@@ -167,8 +173,10 @@ async function handleRequest(request: RuntimeRequest): Promise<RuntimeResponse> 
         if (page.tabId !== undefined) {
           const tab = await chrome.tabs.get(page.tabId).catch(() => undefined);
           if (tab && sameDocument(tab.url ?? '', page.url)) {
-            try { await chrome.tabs.remove(page.tabId); }
-            catch { failed++; continue; }
+            if (request.type === 'pages:close') {
+              try { await chrome.tabs.remove(page.tabId); }
+              catch { failed++; continue; }
+            } else workspace.excludedTabs[String(page.tabId)] = page.url;
           }
         }
         completed.push(id);
@@ -205,7 +213,8 @@ chrome.tabs.onCreated.addListener((tab) => {
   if (!chrome.webNavigation) { void refreshTab(tab.id).catch(report); return; }
   void serial(async () => {
     const workspace = await loadWorkspace();
-    const source = tab.openerTabId === undefined ? undefined : findByTab(workspace, tab.openerTabId);
+    if (!recordingAllows(workspace, tab.url ?? tab.pendingUrl ?? '')) { interruptRecording(workspace, tab.id!, tab.url ?? tab.pendingUrl); await saveWorkspace(workspace); return; }
+    const source = tab.openerTabId === undefined || workspace.tabTrails[String(tab.openerTabId)]?.interrupted ? undefined : findByTab(workspace, tab.openerTabId);
     workspace.tabTrails[String(tab.id)] ??= { ids: [], cursor: -1, openerSourceId: source?.id };
     await saveWorkspace(workspace);
   }).catch(report);

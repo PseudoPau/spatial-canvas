@@ -8,6 +8,10 @@ export function newDrill(workspace: Workspace, question = ''): Drill {
 }
 export function ensureDrills(workspace: Workspace): void {
   workspace.drills ??= {}; workspace.tabTrails ??= {};
+  for (const drill of Object.values(workspace.drills)) {
+    drill.question ??= ''; drill.summary ??= ''; drill.archived ??= false;
+    drill.createdAt ??= Date.now(); drill.updatedAt ??= drill.createdAt;
+  }
   for (const page of Object.values(workspace.pages)) {
     if (page.drillId && workspace.drills[page.drillId]) continue;
     let root = page;
@@ -43,6 +47,7 @@ export function splitDrill(workspace: Workspace, pageId: string, question: strin
   }
   const drill = newDrill(workspace, question);
   drill.topic = original ? workspace.drills[original]?.topic : undefined;
+  drill.topicId = original ? workspace.drills[original]?.topicId : undefined;
   for (const id of branch) workspace.pages[id].drillId = drill.id;
   // Preserve the actual source edge; cross-drill sources remain visible in details.
   return true;

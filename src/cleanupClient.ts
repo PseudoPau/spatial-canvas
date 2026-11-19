@@ -1,15 +1,21 @@
-import type { CleanupOptions, RuntimeRequest, RuntimeResponse, Workspace } from './types';
+import type { CleanupOptions, CleanupPlan, RuntimeRequest, RuntimeResponse, Workspace } from './types';
+import { planCleanup } from './cleanup';
 
-export const CLEANUP_PROTOCOL = 1;
+export const CLEANUP_PROTOCOL = 2;
 type Transport = (request: RuntimeRequest) => Promise<RuntimeResponse>;
 
 // A stale service worker can accept an unknown message without doing any work.
 // Require support before mutation, then read the committed state independently.
-export async function cleanupExtension(options: CleanupOptions, send: Transport, install: (workspace: Workspace) => void): Promise<RuntimeResponse> {
+export async function cleanupExtension(options: CleanupOptions, send: Transport, install: (workspace: Workspace) => void, plan?: CleanupPlan): Promise<RuntimeResponse> {
   const ready = await send({ type: 'workspace:get' });
   if (!ready?.ok) return ready ?? { ok: false, error: '扩展后台没有响应，请重新加载扩展。' };
   if (ready.cleanupProtocol !== CLEANUP_PROTOCOL) return { ok: false, error: '画布页面与扩展后台版本不一致。请在 edge://extensions 中找到 Spatial Canvas，点击“重新加载”，再重新打开画布。仅刷新画布页面不会更新后台。' };
-  const result = await send({ type: 'workspace:cleanup', options });
+  const result = await send({ type: 'workspace:cleanup', options, plan: plan ?? (ready.workspace ? planCleanup(ready.workspace, options) : undefined) });
+  if (result && !result.ok && result.errorCode === 'stale_plan') {
+    const latest = await send({ type: 'workspace:get' });
+    if (latest?.ok && latest.workspace) install(latest.workspace);
+    return result;
+  }
   if (!result?.ok) return result ?? { ok: false, error: '清理未收到后台结果，请重新打开画布检查。' };
   const receipt = result.cleanupReceipt;
   if (!receipt || result.removedCount !== receipt.pageIds.length || result.removedGroupCount !== receipt.groupIds.length || result.removedSessionCount !== receipt.sessionIds.length) {

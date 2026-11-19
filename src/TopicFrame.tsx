@@ -18,7 +18,7 @@ export default function TopicFrame({ data }: NodeProps) {
       if (delta) { event.preventDefault(); event.stopPropagation(); topic.onNudge(topic.key, delta); }
     }}>
       <div className="topic-heading"><strong><span aria-hidden="true">⠿</span> {topic.title}</strong><small>{topic.topicSource === 'manual' ? '手动主题' : topic.topicSource === 'keyword' ? '关键词主题' : '自动主题'} · {topic.lanes.length} 个问题 · {topic.pageIds.length} 个步骤 · 拖动标题整体移动</small></div>
-      <div className="topic-actions nodrag"><button onClick={() => topic.onRename(topic.key, topic.title)}>编辑主题</button><button onClick={() => topic.onArrange(topic.key)}>整理此主题</button><button className="topic-delete" onClick={() => topic.onDelete(topic.key, topic.title, topic.pageIds.length)}>删除主题</button></div>
+      <div className="topic-actions nodrag"><button onClick={() => topic.onRename(topic.key, topic.title)}>编辑主题</button><button onClick={() => topic.onArrange(topic.key)}>整理此主题</button><button className="topic-delete" onClick={() => topic.onDelete(topic.key, topic.title, topic.pageIds.length)}>解散或删除…</button></div>
     </header>
     {topic.lanes.map((lane, index) => <div className="topic-lane" key={lane.id} style={{ left: lane.x - topic.x, top: lane.y - topic.y, width: lane.width, height: lane.height }}>
       <div className="topic-lane-heading nodrag"><button className="topic-question" onClick={() => topic.onOpen(lane.drillId)} title={lane.title}><span>{String(index + 1).padStart(2, '0')}</span>{lane.title}</button><button className="topic-assign" onClick={() => topic.onAssign(lane.drillId, topic.title)} aria-label={`更换主题：${lane.title}`}>更换主题</button></div>

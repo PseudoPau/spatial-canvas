@@ -40,7 +40,7 @@ test('batch removal cleans relationships and empty groups; undo reconstructs the
 });
 test('migration preserves legacy closed records while open unannotated tabs stay temporary', () => {
   const old = space(page('a', { saved: undefined }), page('b', { saved: undefined, status: 'closed' })); old.version = 2; delete old.undo; delete old.sessions;
-  const w = migrateWorkspace(old); assert.equal(w.version, 5); assert.equal(w.pages.a.saved, false); assert.equal(w.pages.b.saved, true); assert.equal(w.pages.b.saveSource, 'legacy');
+  const w = migrateWorkspace(old); assert.equal(w.version, 6); assert.equal(w.pages.a.saved, false); assert.equal(w.pages.b.saved, true); assert.equal(w.pages.b.saveSource, 'legacy');
 });
 test('releasing the last star does not erase a parked navigation step', () => {
   const w = space(page('a', { saved: true, status: 'closed' }));
@@ -169,4 +169,30 @@ test('closed cleanup can remove empty legacy records without changing saved sess
   assert.equal(w.pages.legacy.saved, true);
   assert.equal(mutateWorkspace(w, { type: 'workspace:cleanup-closed' }).removedCount, 1);
   assert.deepEqual(w.sessions, session);
+});
+
+test('v6 keeps new automatic topic suggestions unpersisted and migration freezes by topic key', () => {
+  const fresh = space(page('fresh-a'), page('fresh-b'));
+  assert.deepEqual(fresh.topics, {});
+  const v5 = { ...structuredClone(fresh), version: 5, drills: {
+    one: { id: 'one', question: '', topic: undefined, summary: '', archived: false, createdAt: 1, updatedAt: 1 },
+    two: { id: 'two', question: '', topic: undefined, summary: '', archived: false, createdAt: 1, updatedAt: 1 },
+  } };
+  v5.pages['fresh-a'].drillId = 'one'; v5.pages['fresh-b'].drillId = 'two';
+  const migrated = migrateWorkspace(v5);
+  assert.equal(Object.keys(migrated.topics).length, 2);
+  assert.deepEqual(Object.keys(migrateWorkspace(structuredClone(migrated)).topics), Object.keys(migrated.topics));
+});
+
+test('deleting a topic with an empty exploration is undoable', () => {
+  const w = emptyWorkspace();
+  const created = mutateWorkspace(w, { type: 'drill:create', question: '没有网页的探索' });
+  mutateWorkspace(w, { type: 'drill:topic', id: created.drillId, title: '待整理主题' });
+  const topic = researchTracks(w).find((track) => track.id === created.drillId);
+  assert.ok(topic);
+  mutateWorkspace(w, { type: 'topic:delete', key: topic.topicKey });
+  assert.equal(w.drills[created.drillId], undefined);
+  mutateWorkspace(w, { type: 'workspace:undo' });
+  assert.ok(w.drills[created.drillId]);
+  assert.ok(Object.values(w.topics).some((item) => item.title === '待整理主题'));
 });

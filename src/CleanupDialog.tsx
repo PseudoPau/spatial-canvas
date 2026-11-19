@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CleanupOptions, RuntimeResponse, Workspace } from './types';
+import type { CleanupOptions, CleanupPlan, RuntimeResponse, Workspace } from './types';
 import { planCleanup } from './cleanup';
 import { getPageHost } from './pageDisplay';
 
 export type CleanupPreset = 'safe' | 'closed' | 'selection' | 'view' | 'duplicates' | 'invalid' | 'all';
 const presets: { id: CleanupPreset; title: string; detail: string }[] = [
   { id: 'safe', title: '清理闲置记录', detail: '已关闭且没有研究内容' },
-  { id: 'closed', title: '清理全部已关闭', detail: '包含主动保留和已整理内容' },
+  { id: 'closed', title: '删除全部已关闭内容', detail: '危险操作：包含笔记、标签与主动保留' },
   { id: 'selection', title: '清理选中项', detail: '使用列表勾选或画布框选' },
   { id: 'view', title: '清理当前视图', detail: '沿用当前搜索与分组范围' },
   { id: 'duplicates', title: '清理重复网址', detail: '同一探索内的孤立重复记录' },
@@ -19,7 +19,7 @@ function defaults(preset: CleanupPreset): CleanupOptions {
     target: preset === 'duplicates' || preset === 'invalid' ? preset : 'all',
     status: preset === 'safe' || preset === 'closed' ? 'closed' : 'all',
     preserveResearch: preset !== 'all' && preset !== 'closed',
-    preserveStarred: false, closeTabs: false,
+    preserveStarred: preset !== 'all' && preset !== 'closed', closeTabs: false,
   };
 }
 
@@ -29,7 +29,7 @@ type Props = {
   selectionIds: string[];
   initialPreset: CleanupPreset;
   onClose: () => void;
-  onRun: (options: CleanupOptions) => Promise<RuntimeResponse>;
+  onRun: (options: CleanupOptions, plan: CleanupPlan) => Promise<RuntimeResponse>;
   onExport: () => void;
 };
 
@@ -40,10 +40,12 @@ export default function CleanupDialog({ workspace, viewIds, selectionIds, initia
   const [previewPage, setPreviewPage] = useState(0);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
+  const [snapshot, setSnapshot] = useState(workspace);
   const dialog = useRef<HTMLElement>(null);
   const options = useMemo(() => ({ ...settings, ids: settings.scope === 'selection' ? selectionIds : settings.scope === 'view' ? viewIds : undefined }), [settings, selectionIds, viewIds]);
-  const preview = useMemo(() => planCleanup(workspace, options), [workspace, options]);
-  const plan = useMemo(() => planCleanup(workspace, { ...options, excludeIds: excluded }), [workspace, options, excluded]);
+  const preview = useMemo(() => planCleanup(snapshot, options), [snapshot, options]);
+  const plan = useMemo(() => planCleanup(snapshot, { ...options, excludeIds: excluded }), [snapshot, options, excluded]);
+  const stale = (workspace.revision ?? 0) !== plan.revision;
   const pageCount = Math.max(1, Math.ceil(preview.ids.length / 30));
   const page = Math.min(previewPage, pageCount - 1);
   const shown = preview.ids.slice(page * 30, (page + 1) * 30);
@@ -57,7 +59,7 @@ export default function CleanupDialog({ workspace, viewIds, selectionIds, initia
   const run = async () => {
     setWorking(true); setError('');
     try {
-      const response = await onRun({ ...options, excludeIds: excluded });
+      const response = await onRun({ ...options, excludeIds: excluded }, plan);
       if (response.ok) onClose(); else setError(response.error);
     } catch (failure) { setError(failure instanceof Error ? failure.message : '清理失败，请重试。'); }
     finally { setWorking(false); }
@@ -94,14 +96,15 @@ export default function CleanupDialog({ workspace, viewIds, selectionIds, initia
         <span>移除 {plan.groupCount} 个分组 · {plan.sessionCount} 个研究会话 · 整批可撤销</span></div>
       <div className="cleanup-preview" aria-label="待清理网页">
         <div className="cleanup-preview-head"><span>取消勾选可排除个别网页</span><span>{preview.ids.length ? `${page * 30 + 1}–${Math.min((page + 1) * 30, preview.ids.length)} / ${preview.ids.length}` : '没有符合条件的网页'}</span></div>
-        {shown.map((id) => { const item = workspace.pages[id]; return <label key={id}><input type="checkbox" disabled={working} checked={!excluded.includes(id)}
+        {shown.map((id) => { const item = snapshot.pages[id]; return <label key={id}><input type="checkbox" disabled={working} checked={!excluded.includes(id)}
           onChange={(event) => setExcluded((current) => event.target.checked ? current.filter((value) => value !== id) : [...current, id])} /><span>{item.title || '未命名网页'}<small>{getPageHost(item.url)} · {item.status === 'open' ? '打开中' : '已关闭'}</small></span></label>; })}
         {pageCount > 1 && <div className="cleanup-pager"><button disabled={working || page === 0} onClick={() => setPreviewPage(page - 1)}>上一页</button><button disabled={working || page === pageCount - 1} onClick={() => setPreviewPage(page + 1)}>下一页</button></div>}
       </div>
-      {!!plan.protectedItems.length && <details className="cleanup-protected"><summary>查看 {plan.protectedItems.length} 个受保护网页及原因</summary><div>{plan.protectedItems.slice(0, 30).map(({ id, reasons }) => { const item = workspace.pages[id]; return item ? <p key={id}><strong>{item.title || '未命名网页'}</strong><small>{reasons.map((reason) => ({ 'Has a note': '有笔记', 'Has tags': '有标签', 'In a group': '已分组', 'Has a manual relationship': '有手动关联', 'Saved by you': '主动保留' } as Record<string, string>)[reason] ?? reason).join(' · ')}</small></p> : null; })}</div></details>}
+      {!!plan.protectedItems.length && <details className="cleanup-protected"><summary>查看 {plan.protectedItems.length} 个受保护网页及原因</summary><div>{plan.protectedItems.slice(0, 30).map(({ id, reasons }) => { const item = snapshot.pages[id]; return item ? <p key={id}><strong>{item.title || '未命名网页'}</strong><small>{reasons.map((reason) => ({ 'Has a note': '有笔记', 'Has tags': '有标签', 'In a group': '已分组', 'Has a manual relationship': '有手动关联', 'Saved by you': '主动保留' } as Record<string, string>)[reason] ?? reason).join(' · ')}</small></p> : null; })}</div></details>}
+      {(stale || error) && <p className="cleanup-explanation">{stale && '数据已变化，确认最新范围后再执行。'} <button disabled={working} onClick={() => { setSnapshot(workspace); setExcluded([]); setPreviewPage(0); setError(''); }}>刷新预览</button></p>}
       {error && <p role="alert">{error}</p>}
       <div className="cleanup-footer"><button className="secondary" onClick={onExport} disabled={working}>导出备份</button><button className="secondary" onClick={onClose} disabled={working}>取消</button>
-        <button className={`primary ${!settings.preserveResearch ? 'cleanup-destructive' : ''}`} disabled={working || !canRun} onClick={() => void run()}>{working ? '正在清理…' : `执行清理（${plan.ids.length} 个网页）`}</button></div>
+        <button className={`primary ${!settings.preserveResearch ? 'cleanup-destructive' : ''}`} disabled={working || !canRun || stale} onClick={() => void run()}>{working ? '正在清理…' : `执行清理（${plan.ids.length} 个网页）`}</button></div>
     </section>
   </div>;
 }

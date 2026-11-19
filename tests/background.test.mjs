@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyWorkspace, STORAGE_KEY } from '../.test-build/src/types.js';
 import { cleanupExtension } from '../.test-build/src/cleanupClient.js';
+import { planCleanup } from '../.test-build/src/cleanup.js';
+import { researchTracks } from '../.test-build/src/research.js';
 
 const event = () => { const callbacks = []; return { addListener(fn) { callbacks.push(fn); }, emit(...args) { for (const callback of callbacks) callback(...args); }, callbacks }; };
 let moduleId = 0;
@@ -64,11 +66,28 @@ test('late activation and update events do not resurrect deleted nodes', async (
   const h = await setup([{ id: 1, url: 'https://a.test/' }]); const id = Object.keys((await h.state()).pages)[0];
   await h.request({ type: 'pages:delete', ids: [id] }); h.chrome.tabs.onUpdated.emit(1); h.chrome.tabs.onActivated.emit({ tabId: 1 });
   assert.equal(Object.keys((await h.state()).pages).length, 0);
+  assert.equal(h.tabs.size, 1);
 });
-test('close failure keeps affected cards and processes the rest of the batch', async () => {
+test('single page and topic deletion preserve browser tabs and undo restores records', async () => {
+  const h = await setup([{ id: 1, url: 'https://a.test/' }, { id: 2, url: 'https://b.test/' }]);
+  let w = await h.state(); const first = Object.values(w.pages).find((page) => page.tabId === 1);
+  await h.request({ type: 'page:delete', id: first.id });
+  assert.equal(h.tabs.size, 2); assert.equal((await h.state()).pages[first.id], undefined);
+  await h.request({ type: 'workspace:undo' });
+  w = await h.state(); assert.equal(w.pages[first.id].status, 'open');
+  await h.request({ type: 'drill:topic', id: first.drillId, title: '删除测试' });
+  w = await h.state(); const key = researchTracks(w).find((track) => track.id === first.drillId).topicKey;
+  const result = await h.request({ type: 'topic:delete', key, expectedRevision: w.revision });
+  assert.equal(result.ok, true); assert.equal(h.tabs.size, 2);
+  h.chrome.tabs.onActivated.emit({ tabId: 1 });
+  assert.equal((await h.state()).pages[first.id], undefined);
+  await h.request({ type: 'workspace:undo' });
+  w = await h.state(); assert.ok(w.pages[first.id]); assert.equal(w.pages[first.id].status, 'open');
+});
+test('close failure keeps affected cards open and parks the rest of the batch', async () => {
   const h = await setup([{ id: 1, url: 'https://a.test/' }, { id: 2, url: 'https://b.test/' }]); h.failureIds.add(1);
-  const ids = Object.keys((await h.state()).pages); const response = await h.request({ type: 'pages:delete', ids });
-  assert.equal(response.ok, false); const w = await h.state(); assert.equal(Object.keys(w.pages).length, 1); assert.equal(Object.values(w.pages)[0].tabId, 1);
+  const ids = Object.keys((await h.state()).pages); const response = await h.request({ type: 'pages:close', ids });
+  assert.equal(response.ok, false); const w = await h.state(); assert.equal(Object.keys(w.pages).length, 2); assert.equal(Object.values(w.pages).filter((page) => page.status === 'open')[0].tabId, 1);
 });
 test('browser restart remaps session tab IDs by URL without duplicate cards', async () => {
   const h = await setup([{ id: 1, url: 'https://a.test/' }, { id: 2, url: 'https://b.test/' }]); const original = await h.state();
@@ -102,6 +121,57 @@ test('closed cleanup runs through the background writer without closing any live
 });
 
 const cleanupAll = { scope: 'workspace', target: 'all', status: 'all', preserveResearch: false, preserveStarred: false, closeTabs: false };
+test('cleanup refuses a stale preview before closing tabs or deleting records', async () => {
+  const h = await setup([{ id: 1, url: 'https://a.test/' }]);
+  const initial = await h.state(), id = Object.keys(initial.pages)[0];
+  const options = { ...cleanupAll, closeTabs: true }, plan = planCleanup(initial, options);
+  await h.request({ type: 'entity:update', kind: 'page', id, patch: { note: 'New evidence' } });
+  const result = await h.request({ type: 'workspace:cleanup', options, plan });
+  assert.equal(result.ok, false); assert.equal(result.errorCode, 'stale_plan');
+  assert.equal(h.tabs.size, 1); assert.equal((await h.state()).pages[id].note, 'New evidence');
+});
+test('pause records no new URLs and resumed navigation begins without an invented source', async () => {
+  const h = await setup([{ id: 1, url: 'https://a.test/' }], emptyWorkspace(), true);
+  const first = Object.values((await h.state()).pages)[0];
+  assert.equal((await h.request({ type: 'recording:update', patch: { paused: true } })).ok, true);
+  h.tabs.get(1).url = 'https://private.test/secret';
+  h.chrome.webNavigation.onCommitted.emit({ tabId: 1, frameId: 0, url: 'https://private.test/secret', transitionType: 'link' });
+  assert.equal(Object.keys((await h.state()).pages).length, 1);
+  await h.request({ type: 'recording:update', patch: { paused: false } });
+  h.chrome.tabs.onActivated.emit({ tabId: 1 });
+  assert.equal(Object.keys((await h.state()).pages).length, 1);
+  h.tabs.get(1).url = 'https://b.test/';
+  h.chrome.webNavigation.onCommitted.emit({ tabId: 1, frameId: 0, url: 'https://b.test/', transitionType: 'link' });
+  const w = await h.state(), next = Object.values(w.pages).find((page) => page.url === 'https://b.test/');
+  assert.equal(next.openerNodeId, undefined); assert.notEqual(next.drillId, first.drillId);
+  assert.equal(w.pages[first.id].status, 'closed');
+  assert.equal(JSON.stringify(w).includes('private.test'), false);
+});
+test('excluded domains include subdomains but do not match lookalike suffixes', async () => {
+  const w = emptyWorkspace(); w.recording = { paused: false, excludedDomains: ['private.test'] };
+  const h = await setup([{ id: 1, url: 'https://sub.private.test/secret' }, { id: 2, url: 'https://notprivate.test/' }], w, true);
+  assert.deepEqual(Object.values((await h.state()).pages).map((page) => page.url), ['https://notprivate.test/']);
+  const before = await h.state();
+  const invalid = await h.request({ type: 'recording:update', patch: { excludedDomains: ['example.com/path'] } });
+  assert.equal(invalid.ok, false); assert.deepEqual((await h.state()).recording, before.recording);
+  assert.equal((await h.request({ type: 'recording:update', patch: { excludedDomains: ['https://OTHER.test/', 'other.test'] } })).ok, true);
+  assert.deepEqual((await h.state()).recording.excludedDomains, ['other.test']);
+});
+test('fallback capture also waits for fresh navigation after recording resumes', async () => {
+  const h = await setup([{ id: 1, url: 'https://a.test/' }]);
+  await h.request({ type: 'recording:update', patch: { paused: true } });
+  h.tabs.get(1).url = 'https://during-pause.test/'; h.chrome.tabs.onUpdated.emit(1); await h.state();
+  await h.request({ type: 'recording:update', patch: { paused: false } });
+  h.chrome.tabs.onActivated.emit({ tabId: 1 });
+  assert.equal(Object.keys((await h.state()).pages).length, 1);
+  h.tabs.clear(); h.tabs.set(201, { id: 201, url: 'https://during-pause.test/', windowId: 1 });
+  h.chrome.runtime.onStartup.emit();
+  assert.equal(Object.keys((await h.state()).pages).length, 1);
+  h.tabs.get(201).url = 'https://after-pause.test/'; h.chrome.tabs.onUpdated.emit(201);
+  const w = await h.state(), next = Object.values(w.pages).find((page) => page.url === 'https://after-pause.test/');
+  assert.ok(next); assert.equal(next.openerNodeId, undefined);
+  assert.equal(JSON.stringify(w).includes('during-pause.test'), false);
+});
 test('extension cleanup completes through protocol check, persisted receipt and canvas refresh without storage events', async () => {
   const h = await setup([{ id: 1, url: 'https://a.test/' }, { id: 2, url: 'https://b.test/' }]);
   const before = await h.state(); let canvas = before;

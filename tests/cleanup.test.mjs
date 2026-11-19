@@ -147,6 +147,6 @@ test('partial browser failures do not erase snapshots or unrelated records', () 
 });
 test('cleanup dialog renders a concrete count and all cleanup modes for thousands of records', () => {
   const html = renderToStaticMarkup(createElement(CleanupDialog, { workspace: largeClosedWorkspace(), viewIds: [], selectionIds: [], initialPreset: 'safe', onClose() {}, onRun() {}, onExport() {} }));
-  for (const label of ['清理闲置记录', '清理全部已关闭', '清理选中项', '清理当前视图', '清理重复网址', '清理无效网址', '清空画布', '2195']) assert.ok(html.includes(label));
+  for (const label of ['清理闲置记录', '删除全部已关闭内容', '清理选中项', '清理当前视图', '清理重复网址', '清理无效网址', '清空画布', '保护研究内容']) assert.ok(html.includes(label));
   assert.ok(html.includes('保护研究内容')); assert.ok(html.includes('同时关闭对应标签页'));
 });

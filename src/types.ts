@@ -51,18 +51,24 @@ export type RemovalBatch = {
   children: Record<string, string>;
   sessions?: Record<string, ResearchSession>;
   drills?: Record<string, Drill>;
+  topics?: Record<string, Topic>;
+  topicState?: Record<string, { topic?: string; topicId?: string; topicSuppressed?: boolean }>;
 };
 
-export type Drill = { id: string; question: string; topic?: string; summary: string; archived: boolean; createdAt: number; updatedAt: number };
-export type TabTrail = { ids: string[]; cursor: number; resume?: boolean; openerSourceId?: string };
+export type Topic = { id: string; title: string; source: 'manual' | 'auto' | 'migrated'; locked: boolean; createdAt: number; updatedAt: number };
+export type Drill = { id: string; question: string; topic?: string; topicId?: string; topicSuppressed?: boolean; summary: string; archived: boolean; createdAt: number; updatedAt: number };
+export type TabTrail = { ids: string[]; cursor: number; resume?: boolean; openerSourceId?: string; interrupted?: boolean; interruptedUrlHash?: string };
 
 export type Workspace = {
-  version: 5;
+  version: 6;
   drills: Record<string, Drill>;
+  topics: Record<string, Topic>;
   tabTrails: Record<string, TabTrail>;
   pendingDrillId?: string;
   layoutUndo?: Record<string, { position: Point; manuallyPositioned: boolean }>;
   topicUndo?: Record<string, string | null>;
+  topicUndoTopics?: Record<string, Topic | null>;
+  topicUndoState?: Record<string, { topic?: string; topicId?: string; topicSuppressed?: boolean }>;
   layoutVersion?: 1 | 2;
   revision?: number;
   pages: Record<string, PageNode>;
@@ -71,6 +77,7 @@ export type Workspace = {
   undo: RemovalBatch[];
   sessions: Record<string, ResearchSession>;
   excludedTabs: Record<string, string>;
+  recording: { paused: boolean; excludedDomains: string[] };
 };
 
 export type CleanupOptions = {
@@ -88,6 +95,7 @@ export type CleanupOptions = {
 };
 
 export type CleanupPlan = {
+  revision: number;
   ids: string[];
   matchedCount: number;
   protectedResearchCount: number;
@@ -107,6 +115,7 @@ export type ResearchSession = {
   groups: Record<string, CanvasGroup>;
   relations: Record<string, CanvasRelation>;
   drills?: Record<string, Drill>;
+  topics?: Record<string, Topic>;
 };
 
 export type EntityPatch = {
@@ -145,7 +154,8 @@ export type RuntimeRequest =
   | { type: 'pages:save'; ids: string[]; saved: boolean }
   | { type: 'workspace:undo' }
   | { type: 'workspace:cleanup-closed'; ids?: string[] }
-  | { type: 'workspace:cleanup'; options: CleanupOptions }
+  | { type: 'workspace:cleanup'; options: CleanupOptions; plan?: CleanupPlan }
+  | { type: 'recording:update'; patch: { paused?: boolean; excludedDomains?: string[] } }
   | { type: 'session:save'; title: string; ids?: string[] }
   | { type: 'session:restore'; id: string }
   | { type: 'session:delete'; id: string }
@@ -158,20 +168,22 @@ export type RuntimeRequest =
   | { type: 'topic:move'; key: string; delta: Point; sizes?: Record<string, { width: number; height: number }>; ids?: string[] }
   | { type: 'topic:organize'; key: string; sizes?: Record<string, { width: number; height: number }>; ids?: string[] }
   | { type: 'topic:rename'; key: string; title: string; sizes?: Record<string, { width: number; height: number }> }
-  | { type: 'topic:delete'; key: string }
+  | { type: 'topic:delete'; key: string; expectedRevision?: number }
+  | { type: 'topic:dissolve'; key: string; expectedRevision?: number }
   | { type: 'drill:topic'; id: string; title: string; sizes?: Record<string, { width: number; height: number }> }
   | { type: 'page:focus'; id: string }
   | { type: 'page:reopen'; id: string };
 
 export type RuntimeResponse =
   | { ok: true; workspace?: Workspace; drillId?: string; cleanupProtocol?: number; cleanupReceipt?: { revision: number; pageIds: string[]; groupIds: string[]; sessionIds: string[] }; tabId?: number; removedCount?: number; failedCount?: number; removedGroupCount?: number; removedSessionCount?: number }
-  | { ok: false; error: string };
+  | { ok: false; error: string; errorCode?: 'stale_plan' };
 
 export const STORAGE_KEY = 'spatialCanvasWorkspace';
 
 export const emptyWorkspace = (): Workspace => ({
-  version: 5,
+  version: 6,
   drills: {},
+  topics: {},
   tabTrails: {},
   pages: {},
   groups: {},
@@ -179,4 +191,5 @@ export const emptyWorkspace = (): Workspace => ({
   undo: [],
   sessions: {},
   excludedTabs: {},
+  recording: { paused: false, excludedDomains: [] },
 });

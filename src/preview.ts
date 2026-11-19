@@ -2,12 +2,14 @@ import type { Workspace } from './types';
 export const previewWorkspace = (): Workspace => {
   const now = Date.now();
   return {
-    version: 5,
+    version: 6,
+    topics: {},
     drills: { preview: { id: 'preview', question: '如何让网页探索更有条理？', summary: '', archived: false, createdAt: now, updatedAt: now } },
     tabTrails: {},
     excludedTabs: {},
     undo: [],
     sessions: {},
+    recording: { paused: false, excludedDomains: [] },
     pages: {
       temporary: {
         id: 'temporary', kind: 'page', drillId: 'preview', url: 'https://example.com/explore', title: '试试关闭网页，暂存这条探索路径',

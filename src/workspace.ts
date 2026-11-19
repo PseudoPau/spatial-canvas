@@ -3,12 +3,14 @@ import { cleanClosedPages, closePages, isStarred, removePages, undoRemoval } fro
 import { parseBackup } from './backup';
 import { applyCleanup } from './cleanup';
 import { ensureDrills, mergeDrills, newDrill, splitDrill } from './drills';
+import { updateRecording } from './recording';
 import { resolveHierarchy, layoutRegions, topicLayout, vacantPosition, workspaceForLayout } from './layout';
 import { researchTracks } from './research';
 const CARD_X_GAP = 310;
 
 
 function restoreSession(workspace: Workspace, session: ResearchSession): void {
+  for (const topic of Object.values(session.topics ?? {})) workspace.topics[topic.id] ??= structuredClone(topic);
   const drillIds = new Map<string, string>();
   for (const drill of Object.values(session.drills ?? {})) {
     const existing = workspace.drills[drill.id];
@@ -58,6 +60,11 @@ function restoreSession(workspace: Workspace, session: ResearchSession): void {
 // The extension and the interactive preview use the same workspace operations.
 export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): RuntimeResponse {
   ensureDrills(workspace);
+  const beforeTopicTracks = researchTracks(workspace);
+  const topicKeyAlias = (key: string): string => {
+    const ids = new Set(beforeTopicTracks.filter((track) => track.topicKey === key).map((track) => track.id));
+    return researchTracks(workspace).find((track) => ids.has(track.id))?.topicKey ?? key;
+  };
   const now = Date.now();
   switch (request.type) {
     case 'drill:create': {
@@ -95,7 +102,10 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
     case 'workspace:cleanup-closed':
       return { ok: true, removedCount: cleanClosedPages(workspace, request.ids) };
     case 'workspace:cleanup':
-      return { ok: true, ...applyCleanup(workspace, request.options) };
+      try { return { ok: true, ...applyCleanup(workspace, request.options, undefined, request.plan) }; }
+      catch (error) { return { ok: false, errorCode: 'stale_plan', error: error instanceof Error ? error.message : '数据已变化，请刷新清理预览。' }; }
+    case 'recording:update':
+      return updateRecording(workspace, request.patch);
     case 'pages:move':
       for (const [id, position] of Object.entries(request.positions)) {
         const page = workspace.pages[id];
@@ -184,15 +194,25 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
         if (topic === null) delete workspace.drills[id].topic;
         else workspace.drills[id].topic = topic;
       }
-      delete workspace.layoutUndo; delete workspace.topicUndo; fitGroupsToMembers(workspace); break;
+      for (const [id, topic] of Object.entries(workspace.topicUndoTopics ?? {})) {
+        if (topic === null) delete workspace.topics[id]; else workspace.topics[id] = structuredClone(topic);
+      }
+      for (const [id, state] of Object.entries(workspace.topicUndoState ?? {})) if (workspace.drills[id]) {
+        const drill = workspace.drills[id];
+        if (state.topic === undefined) delete drill.topic; else drill.topic = state.topic;
+        if (state.topicId === undefined) delete drill.topicId; else drill.topicId = state.topicId;
+        if (state.topicSuppressed === undefined) delete drill.topicSuppressed; else drill.topicSuppressed = state.topicSuppressed;
+      }
+      delete workspace.layoutUndo; delete workspace.topicUndo; delete workspace.topicUndoTopics; delete workspace.topicUndoState; fitGroupsToMembers(workspace); break;
     }
     case 'topic:move':
     case 'topic:organize': {
+      const topicKey = topicKeyAlias(request.key);
       delete workspace.topicUndo;
       if (request.type === 'topic:move' && (!Number.isFinite(request.delta.x) || !Number.isFinite(request.delta.y) || Math.abs(request.delta.x) > 1e7 || Math.abs(request.delta.y) > 1e7)) return { ok: false, error: '移动距离无效。' };
       const scoped = workspaceForLayout(workspace, request.ids);
       const before = Object.fromEntries(Object.values(scoped.pages).map((page) => [page.id, page.position]));
-      const region = layoutRegions(scoped, before, request.sizes).find((item) => item.key === request.key);
+      const region = layoutRegions(scoped, before, request.sizes).find((item) => item.key === topicKey);
       if (!region) return { ok: false, error: '这个主题已不存在，请重新选择。' };
       workspace.layoutUndo = Object.fromEntries(Object.values(scoped.pages).map((page) => [page.id, { position: { ...page.position }, manuallyPositioned: page.manuallyPositioned }]));
       if (request.type === 'topic:move') {
@@ -204,7 +224,7 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
         const arranged = layoutRegions(subset, next, request.sizes)[0];
         for (const id of region.pageIds) { workspace.pages[id].position = { x: next[id].x + region.x - arranged.x, y: next[id].y + region.y - arranged.y }; workspace.pages[id].manuallyPositioned = false; }
       }
-      const positions = resolveHierarchy(scoped, request.sizes, request.key);
+      const positions = resolveHierarchy(scoped, request.sizes, topicKey);
       for (const page of Object.values(scoped.pages)) page.position = positions[page.id];
       workspace.layoutVersion = 2; fitGroupsToMembers(workspace); break;
     }
@@ -212,22 +232,57 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
     case 'drill:topic': {
       const title = request.title.trim().slice(0, 80);
       if (!title) return { ok: false, error: '请填写主题名称。' };
-      const ids = request.type === 'drill:topic' ? [request.id] : researchTracks(workspace).filter((track) => track.topicKey === request.key).map((track) => track.id);
+      const ids = request.type === 'drill:topic' ? [request.id] : researchTracks(workspace).filter((track) => track.topicKey === topicKeyAlias(request.key)).map((track) => track.id);
       if (!ids.length || ids.some((id) => !workspace.drills[id])) return { ok: false, error: '找不到要编辑的探索。' };
       workspace.layoutUndo = Object.fromEntries(Object.values(workspace.pages).map((page) => [page.id, { position: { ...page.position }, manuallyPositioned: page.manuallyPositioned }]));
       workspace.topicUndo = Object.fromEntries(ids.map((id) => [id, workspace.drills[id].topic ?? null]));
-      for (const id of ids) { workspace.drills[id].topic = title; workspace.drills[id].updatedAt = now; }
+      workspace.topicUndoTopics = {};
+      workspace.topicUndoState = Object.fromEntries(ids.map((id) => [id, { topic: workspace.drills[id].topic, topicId: workspace.drills[id].topicId, topicSuppressed: workspace.drills[id].topicSuppressed }]));
+      const currentTopicId = ids.map((id) => workspace.drills[id].topicId).find((id): id is string => !!id && !!workspace.topics[id]);
+      let topic = request.type === 'topic:rename' && currentTopicId ? workspace.topics[currentTopicId] : Object.values(workspace.topics).find((item) => item.title.trim().toLocaleLowerCase() === title.toLocaleLowerCase());
+      const previousTopic = topic ? structuredClone(topic) : undefined;
+      if (!topic) { const id = `topic_${crypto.randomUUID()}`; topic = { id, title, source: 'manual', locked: true, createdAt: now, updatedAt: now }; workspace.topics[id] = topic; }
+      workspace.topicUndoTopics[topic.id] = previousTopic ?? null;
+      topic.title = title; topic.source = 'manual'; topic.locked = true; topic.updatedAt = now;
+      for (const id of ids) { workspace.drills[id].topic = title; workspace.drills[id].topicId = topic.id; delete workspace.drills[id].topicSuppressed; workspace.drills[id].updatedAt = now; }
       const positions = resolveHierarchy(workspace, request.sizes);
       for (const page of Object.values(workspace.pages)) page.position = positions[page.id];
       fitGroupsToMembers(workspace); break;
     }
+    case 'topic:dissolve': {
+      if (request.expectedRevision !== undefined && request.expectedRevision !== (workspace.revision ?? 0)) return { ok: false, errorCode: 'stale_plan', error: '数据已变化，请重新确认主题范围。' };
+      const topicKey = topicKeyAlias(request.key);
+      const topic = workspace.topics[topicKey.replace(/^topic:/, '')] ?? Object.values(workspace.topics).find((item) => `topic:${item.id}` === topicKey);
+      const tracks = researchTracks(workspace).filter((track) => track.topicKey === topicKey);
+      const ids = tracks.map((track) => track.id).filter((id) => !!workspace.drills[id]);
+      if (!topic && !ids.length) return { ok: false, error: '这个主题已不存在，请重新选择。' };
+      const batch = { pages: {}, groups: {}, relations: {}, children: {}, drills: {}, topics: topic ? { [topic.id]: structuredClone(topic) } : {}, topicState: Object.fromEntries(ids.map((id) => [id, { topic: workspace.drills[id].topic, topicId: workspace.drills[id].topicId, topicSuppressed: workspace.drills[id].topicSuppressed }])) };
+      for (const id of ids) { delete workspace.drills[id].topic; delete workspace.drills[id].topicId; workspace.drills[id].topicSuppressed = true; }
+      if (topic) delete workspace.topics[topic.id];
+      workspace.undo = [...workspace.undo, batch].slice(-20);
+      return { ok: true };
+    }
     case 'topic:delete': {
-      const tracks = researchTracks(workspace).filter((track) => track.topicKey === request.key);
+      if (request.expectedRevision !== undefined && request.expectedRevision !== (workspace.revision ?? 0)) return { ok: false, errorCode: 'stale_plan', error: '数据已变化，请重新确认主题范围。' };
+      const topicKey = topicKeyAlias(request.key);
+      const tracks = researchTracks(workspace).filter((track) => track.topicKey === topicKey);
       const pageIds = [...new Set(tracks.flatMap((track) => track.pages.map((page) => page.id)))];
       const drillIds = tracks.map((track) => track.id).filter((id) => !!workspace.drills[id]);
       if (!pageIds.length && !drillIds.length) return { ok: false, error: '这个主题已不存在，请重新选择。' };
+      const drillSnapshots = Object.fromEntries(drillIds.map((id) => [id, structuredClone(workspace.drills[id])]));
       removePages(workspace, pageIds);
       for (const id of drillIds) delete workspace.drills[id];
+      const topic = workspace.topics[topicKey.replace(/^topic:/, '')] ?? Object.values(workspace.topics).find((item) => `topic:${item.id}` === topicKey);
+      let batch = workspace.undo.at(-1);
+      if (!batch) {
+        batch = { pages: {}, groups: {}, relations: {}, children: {}, drills: {} };
+        workspace.undo = [...workspace.undo, batch].slice(-20);
+      }
+      batch.drills = { ...(batch.drills ?? {}), ...drillSnapshots };
+      if (topic) {
+        batch.topics = { ...(batch.topics ?? {}), [topic.id]: structuredClone(topic) };
+        delete workspace.topics[topic.id];
+      }
       if (drillIds.includes(workspace.pendingDrillId ?? '')) delete workspace.pendingDrillId;
       return { ok: true, removedCount: pageIds.length };
     }
@@ -242,7 +297,9 @@ export function mutateWorkspace(workspace: Workspace, request: RuntimeRequest): 
       const relations = Object.fromEntries(Object.entries(workspace.relations).filter(([, relation]) => ids.has(relation.sourceId) && ids.has(relation.targetId)));
       const drillIds = new Set(Object.values(pages).map((page) => page.drillId));
       const drills = Object.fromEntries(Object.entries(workspace.drills).filter(([key]) => drillIds.has(key)));
-      workspace.sessions[id] = structuredClone({ id, title: request.title.trim() || 'Research session', createdAt: now, pages, groups, relations, drills });
+      const topicIds = new Set(Object.values(drills).map((drill) => drill.topicId).filter((id): id is string => !!id));
+      const topics = Object.fromEntries(Object.entries(workspace.topics).filter(([key]) => topicIds.has(key)));
+      workspace.sessions[id] = structuredClone({ id, title: request.title.trim() || 'Research session', createdAt: now, pages, groups, relations, drills, topics });
       break;
     }
     case 'session:restore': {

@@ -1,4 +1,4 @@
-import { emptyWorkspace, type CanvasGroup, type CanvasRelation, type PageNode, type Workspace } from './types';
+import { emptyWorkspace, type CanvasGroup, type CanvasRelation, type PageNode, type Topic, type Workspace } from './types';
 import { ensureDrills } from './drills';
 
 function record(value: unknown): Record<string, unknown> {
@@ -13,12 +13,18 @@ export const isWebUrl = (url: string): boolean => { try { return ['http:', 'http
 
 export function parseBackup(data: unknown): Workspace {
   const raw = record(data);
-  if (![2, 3, 4, 5].includes(Number(raw.version))) throw new Error('Unsupported backup version. Choose a Spatial Canvas JSON backup.');
+  if (![2, 3, 4, 5, 6].includes(Number(raw.version))) throw new Error('Unsupported backup version. Choose a Spatial Canvas JSON backup.');
   const result = emptyWorkspace();
+  for (const [key, value] of Object.entries(record(raw.topics ?? {}))) {
+    if (['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error('Invalid backup: reserved topic ID.');
+    const topic = record(value);
+    const parsed: Topic = { id: key, title: string(topic.title, '未命名主题').slice(0, 80), source: topic.source === 'manual' ? 'manual' : topic.source === 'auto' ? 'auto' : 'migrated', locked: topic.locked !== false, createdAt: number(topic.createdAt, Date.now()), updatedAt: number(topic.updatedAt, Date.now()) };
+    Object.defineProperty(result.topics, key, { value: parsed, enumerable: true, writable: true, configurable: true });
+  }
   for (const [key, value] of Object.entries(record(raw.drills ?? {}))) {
     if (['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error('Invalid backup: reserved drill ID.');
     const drill = record(value);
-    result.drills[key] = { id: key, question: string(drill.question).slice(0, 300), topic: string(drill.topic).trim().slice(0, 80) || undefined, summary: string(drill.summary).slice(0, 20000), archived: !!drill.archived,
+    result.drills[key] = { id: key, question: string(drill.question).slice(0, 300), topic: string(drill.topic).trim().slice(0, 80) || undefined, topicId: Object.hasOwn(result.topics, string(drill.topicId)) ? string(drill.topicId) : undefined, topicSuppressed: !!drill.topicSuppressed, summary: string(drill.summary).slice(0, 20000), archived: !!drill.archived,
       createdAt: number(drill.createdAt, Date.now()), updatedAt: number(drill.updatedAt, Date.now()) };
   }
   for (const [key, value] of Object.entries(record(raw.pages))) {
@@ -50,9 +56,9 @@ export function parseBackup(data: unknown): Workspace {
   }
   for (const [key, value] of Object.entries(record(raw.sessions ?? {}))) {
     const session = record(value);
-    const parsed = parseBackup({ version: raw.version, pages: session.pages, groups: session.groups, relations: session.relations, drills: session.drills });
+    const parsed = parseBackup({ version: raw.version, pages: session.pages, groups: session.groups, relations: session.relations, drills: session.drills, topics: session.topics });
     Object.defineProperty(result.sessions, key, { value: { id: key, title: string(session.title, 'Research session'),
-      createdAt: number(session.createdAt, Date.now()), pages: parsed.pages, groups: parsed.groups, relations: parsed.relations, drills: parsed.drills }, enumerable: true, writable: true, configurable: true });
+      createdAt: number(session.createdAt, Date.now()), pages: parsed.pages, groups: parsed.groups, relations: parsed.relations, drills: parsed.drills, topics: parsed.topics }, enumerable: true, writable: true, configurable: true });
   }
   ensureDrills(result);
   return result;

@@ -50,6 +50,7 @@ export function planCleanup(workspace: Workspace, options: CleanupOptions, now =
   const fullScope = options.scope === 'workspace' && options.target === 'all' && options.status === 'all' && !domain && !age;
   const clearAllGroups = fullScope && !options.preserveResearch && candidates.length === pages.length;
   return {
+    revision: workspace.revision ?? 0,
     ids: candidates.map((page) => page.id), matchedCount: matched.length,
     protectedResearchCount: protectedResearch.length, protectedStarredCount: protectedStarred.length,
     openCount: candidates.filter((page) => page.status === 'open').length,
@@ -63,8 +64,18 @@ export function planCleanup(workspace: Workspace, options: CleanupOptions, now =
   };
 }
 
-export function applyCleanup(workspace: Workspace, options: CleanupOptions, allowedIds?: string[]) {
-  const plan = planCleanup(workspace, options);
+export function validateCleanupPlan(workspace: Workspace, options: CleanupOptions, plan?: CleanupPlan): boolean {
+  if (!plan) return true;
+  if (plan.revision !== (workspace.revision ?? 0)) return false;
+  const actual = planCleanup(workspace, options);
+  const actualIds = new Set(actual.ids);
+  return plan.ids.length === actual.ids.length && new Set(plan.ids).size === plan.ids.length && plan.ids.every((id) => actualIds.has(id))
+    && plan.groupCount === actual.groupCount && plan.sessionCount === actual.sessionCount && plan.clearAllGroups === actual.clearAllGroups;
+}
+
+export function applyCleanup(workspace: Workspace, options: CleanupOptions, allowedIds?: string[], approvedPlan?: CleanupPlan) {
+  if (!validateCleanupPlan(workspace, options, approvedPlan)) throw new Error('数据已变化，请刷新清理预览。');
+  const plan = approvedPlan ?? planCleanup(workspace, options);
   const allowed = allowedIds && new Set(allowedIds);
   const ids = plan.ids.filter((id) => !allowed || allowed.has(id));
   const allCompleted = ids.length === plan.ids.length;
