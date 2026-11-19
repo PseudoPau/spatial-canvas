@@ -47,10 +47,16 @@ P2：增强能力。
 | 模块 | 功能 | 说明 | 优先级 | 现状 |
 | --- | --- | --- | --- | --- |
 | 扩展架构 | 界面与记录分工 | React / React Flow 展示和编辑；Manifest V3 后台监听事件并提交工作区 | P0 | 已实现 |
+| 浏览器兼容 | Edge / Chrome 桌面版 | 共用 Chromium 包与核心代码；分别验收安装、导航、重启、关闭、清理和撤销 | P1 | 0.10.0 提供预览包；Chrome API 已核查，真实安装验收待完成 |
+| 浏览器兼容 | Safari | 复用界面和数据逻辑，单独核对导航事件、权限、后台及 Apple 平台打包；先桌面，再评估移动端 | P2 | 待适配，需要 Apple 平台测试环境 |
+| 浏览器兼容 | Firefox 及其他浏览器 | Firefox 单独适配后台入口；其他 Chromium 浏览器逐一验证后再列为支持 | P2 | 未实现 / 未验证 |
+| 分发 | 预览包与更新 | 发布带版本的生产 ZIP、校验文件、安装步骤和已知限制；源码包与安装包明确区分 | P1 | 0.10.0 增加打包流程，尚未上架商店 |
 | 数据存储 | 本地保存 | 工作区存入 `chrome.storage.local`，基本功能无需账号或服务端 | P0 | 已实现 |
 | 视图数据 | 筛选与实体分离 | 筛选只控制可见成员；局部布局不移动隐藏页面，主题删除使用完整成员范围 | P0 | 部分实现：操作已带范围，统一视图模型待整理 |
 | 数据恢复 | 升级与导入保护 | 执行前保留可恢复副本；检查版本和引用；失败不得覆盖唯一有效数据 | P0 | 部分实现：已有迁移和导入校验，自动备份未做 |
 | 模型接入 | 可选 Provider | 支持本地模型或用户配置 API 地址、模型和 Key；无模型时核心功能照常运行 | P2 | 未接真实调用，配置入口仅在原型中 |
+
+兼容依据：[Chrome 本地加载说明](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world)、[Safari 打包说明](https://developer.apple.com/documentation/safariservices/packaging-a-web-extension-for-safari)、[Firefox 后台兼容说明](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/background)。Safari 需单独打包；Firefox 不支持当前仅有的 `background.service_worker` 入口，不能直接加载本包。
 
 ### 5.2 对象生命周期
 

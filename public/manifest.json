@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Spatial Canvas",
   "description": "记下你围绕一个问题的浏览路径：从哪里开始，怎样跳转，在哪里分支。关掉的页面留在路径上，随时回来继续。",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "permissions": ["tabs", "storage", "webNavigation"],
   "background": {
     "service_worker": "background.js",

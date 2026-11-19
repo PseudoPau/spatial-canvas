@@ -3,11 +3,17 @@
 做给那些喜欢开十万个浏览器页面的人的插件小工具。
 
 
-- 能够跟踪你的浏览记录，可视化的管理打开的页面，打标签、做笔记，梳理研究。从长长的来时路里清晰梳理出你的研究思路。
+查资料时，页面越开越多，查到哪一步、哪些页面看过、下一步从哪里继续，很容易记混。
+
+Spatial Canvas 把网页跳转画成路径。首页先找问题，点进去看来源和分支；关掉的页面留在历史里，需要时重新打开。你可以给关键页面写笔记、打标签，也可以清理不需要的记录。
 
 ![首页只列出还在进行的探索](docs/images/home.png)
 
-![整理草案的交互原型：原内容标黄保留，建议可以直接改](docs/images/ai-draft.png)
+![探索路径界面预览](docs/images/path.png)
+
+如果只是保存几个网址，书签就够了。这个工具适合需要在多个页面之间来回查、隔一段时间还要接着查的问题。
+
+AI 整理目前只有本地规则建议，尚未调用模型。[整理草案交互原型](docs/images/ai-draft.png)展示了后续的编辑和批量应用方式。
 
 ## 浏览记录只留在你的电脑上
 
@@ -19,7 +25,27 @@
 
 ## 试一试
 
-目前是 0.9.1，还没有上架扩展商店，需要自己构建。先装好 Node.js 24 或更新版本：
+**0.10.0 预览版，尚未上架扩展商店。** 下载编译好的包即可安装，不需要 Node.js。
+
+1. 在 [Releases](https://github.com/PseudoPau/spatial-canvas/releases/tag/v0.10.0) 下载 `spatial-canvas-0.10.0-chromium.zip`，解压到固定目录。不要选 GitHub 自动生成的 Source code。
+2. Edge 打开 `edge://extensions`，Chrome 打开 `chrome://extensions`，开启“开发人员模式”。
+3. 点“加载解压缩的扩展”，选择含 `manifest.json` 的目录，点击工具栏扩展图标打开首页。
+
+安装后会立即记录普通网页，可在顶部暂停或在“外观与记录”中排除网站。仓库目前私有，下载需要有访问权限。
+
+更新前先导出 JSON 备份，再把新文件解压到原目录、点击扩展页的“重新加载”。不要先卸载旧扩展，以免丢失本地数据。
+
+| 浏览器 | 当前情况 |
+| --- | --- |
+| Edge 桌面版 | 当前主要开发与验证环境 |
+| Chrome 桌面版 | 提供同一 Chromium 预览包；已核查 API，真实安装验收待完成 |
+| Brave / Vivaldi / Opera | 暂未逐一验证，不承诺兼容 |
+| Safari | 尚无安装包，需要单独适配和 Apple 平台验证 |
+| Firefox | 尚无安装包，需要适配后台入口与扩展 API |
+
+### 从源码运行
+
+需要 Node.js 24 或更新版本：
 
 ```bash
 git clone https://github.com/PseudoPau/spatial-canvas.git
@@ -28,7 +54,7 @@ npm install
 npm run build
 ```
 
-然后打开 Edge 的 `edge://extensions`，开启“开发人员模式”，点“加载解压缩的扩展”，选 `dist` 文件夹。点工具栏上的扩展图标，就能打开首页。
+按上面的步骤加载 `dist` 文件夹。运行 `npm run package` 可生成 ZIP 和 SHA-256 校验文件。
 
 不想安装的话，运行 `npm run dev`，可以用示例数据先看交互。
 
