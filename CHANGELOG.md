@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- 重写产品说明：用查资料分叉、标签积累和中断后重读的场景说明需求；同步公开 README、项目 README、说明页与 PRD。
+
 ## [0.11.0] - 2026-11-19 · Preview
 
 ### Privacy and distribution
