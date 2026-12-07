@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- README 对齐可安装扩展、当前能力与下一步验收；移除未被产品或回归使用的独立模拟 AI 视觉原型（`tests/fixtures/vision.html` / `vision.js`），历史记录保留。网页交互预览与真实扩展测试继续维护。
+
 - 重写产品说明：用查资料分叉、标签积累和中断后重读的场景说明需求；同步公开 README、项目 README、说明页与 PRD。
 
 ## [0.11.0] - 2026-11-19 · Preview
