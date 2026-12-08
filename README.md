@@ -2,7 +2,7 @@
 
 把一次网页探索的来源、跳转和分支保留下来。关掉网页之后，仍能知道查到哪一步，并沿原路继续。
 
-[下载安装包](https://github.com/PseudoPau/spatial-canvas-releases/releases) · [安装与反馈](https://pseudopau.github.io/spatial-canvas-releases/support.html)
+[项目介绍](https://pseudopau.github.io/spatial-canvas/) · [Atlas](https://pseudopau.github.io/Atlas/) · [下载安装包](https://github.com/PseudoPau/spatial-canvas-releases/releases) · [安装与反馈](https://pseudopau.github.io/spatial-canvas-releases/support.html)
 
 ## 最终交付与当前状态
 
