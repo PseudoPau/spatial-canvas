@@ -2,6 +2,12 @@
 
 把一次网页探索的来源、跳转和分支保留下来。关掉网页之后，仍能知道查到哪一步，并沿原路继续。
 
+## Reflection · 研究与认知过程
+
+Spatial Canvas 最初是一款浏览历史管理工具，后来逐渐转向对研究行为与认知过程之间关系的探索。我将离散的网页访问记录转化为包含跳转、分支与个人判断的可编辑研究路径，完成了可安装的浏览器扩展，使研究过程能够被回顾、反思和延续。
+
+这是一种将行为记录转化为认知材料的尝试；真实用户的研究习惯变化仍需验证。
+
 [项目介绍](https://pseudopau.github.io/spatial-canvas/) · [Atlas](https://pseudopau.github.io/Atlas/) · [下载安装包](https://github.com/PseudoPau/spatial-canvas-releases/releases) · [安装与反馈](https://pseudopau.github.io/spatial-canvas-releases/support.html)
 
 ## 最终交付与当前状态
